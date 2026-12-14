@@ -23,6 +23,8 @@ export class WaterView {
   private throwing = new Map<string, THREE.ShaderMaterial>();
   readonly light: WaterLight;
   private inSight: { height: number; seen: THREE.Box2 } | undefined;
+  /** whether the mirrored picture is taken at all (graphics.ts); without it the water shows what was mirrored last, or nothing */
+  reflections = true;
   private readonly mirror = worldPicture(1, 1, { type: THREE.HalfFloatType, samples: 4 });
   private readonly below = new THREE.PerspectiveCamera();
   private readonly shared: GpuMaterials;
@@ -56,6 +58,13 @@ export class WaterView {
   }
 
   resize(width: number, height: number) { this.mirror.setSize(Math.ceil(width / 2), Math.ceil(height / 2)); }
+
+  /** Multisample anti-aliasing of the mirrored picture, with the scene's (graphics.ts). */
+  setSamples(samples: number) {
+    if (this.mirror.samples === samples) return;
+    this.mirror.samples = samples;
+    this.mirror.dispose();
+  }
 
   set visible(shown: boolean) { for (const material of this.materials.values()) material.visible = shown; }
 
@@ -96,7 +105,7 @@ export class WaterView {
    * time: only the part of it that is needed. `draw` clears and draws sky and scene.
    */
   reflect(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, draw: (camera: THREE.Camera) => void) {
-    if (!this.inSight) return;
+    if (!this.inSight || !this.reflections) return;
     const { height, seen } = this.inSight;
     const { below } = this, flipped = (v: THREE.Vector3) => v.set(v.x, -v.y, v.z), axis = (i: number) => new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, i);
     // the camera upside down under the surface; turned left to right so that faces keep their front

@@ -71,7 +71,7 @@ export class WorldMenu {
       }
       else { const loc = this.entities.movingLocs.get(key); if (loc) addLoc(loc); }
     }
-    const pick = this.world.pickAt(Math.floor(x * devicePixelRatio), Math.floor(y * devicePixelRatio), Math.floor(innerWidth * devicePixelRatio), Math.floor(innerHeight * devicePixelRatio));
+    const pick = this.world.pickAtPage(x, y);
     if (pick?.kind === "loc") addLoc(pick);
     for (const entries of locs.values()) add(entries);
     return { first, low };
