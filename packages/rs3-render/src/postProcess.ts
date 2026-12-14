@@ -29,6 +29,11 @@ function tableTexture(data: Uint8Array | Uint8ClampedArray) {
 export class PostProcess {
   /** The scene is drawn into this: its colour, how much of that is ambient light, and the normals of the surfaces. */
   readonly scene = picture(1, 1, { count: 3, samples: 4, depthBuffer: true, depthTexture: new THREE.DepthTexture(1, 1, THREE.UnsignedIntType) });
+  /** how much of the environment's glow shows, and whether corners darken at all (graphics.ts) */
+  bloom = 1;
+  ambientOcclusion = true;
+  /** where nothing is occluded: what the film pass reads instead of the occlusion picture when that is off */
+  private open = (() => { const t = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); t.needsUpdate = true; return t; })();
   private occlusion = new AmbientOcclusion();
   private average = picture(AVERAGE_SIZE, AVERAGE_SIZE, { format: THREE.RedFormat, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
   private glow = [picture(1, 1), picture(1, 1)];
@@ -106,6 +111,13 @@ export class PostProcess {
     for (const t of [this.scene, ...this.glow]) t.setSize(width, height);
   }
 
+  /** Multisample anti-aliasing of the scene picture; the picture is made anew, as its samples are its making. */
+  setSamples(samples: number) {
+    if (this.scene.samples === samples) return;
+    this.scene.samples = samples;
+    this.scene.dispose();
+  }
+
   setTable(sprite: number, image: { width: number; height: number; rgba: Uint8ClampedArray } | null) {
     if (image?.width === 256 && image.height === 16) this.tables.set(sprite, tableTexture(image.rgba));
   }
@@ -119,10 +131,12 @@ export class PostProcess {
   /** The drawn scene to the screen. */
   render(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, env: EnvState | null) {
     const { width, height, depthTexture } = this.scene, u = this.film.uniforms;
-    u.uOpen.value = this.occlusion.render(renderer, depthTexture!, this.scene.textures[2], width, height, camera);
+    u.uOpen.value = this.ambientOcclusion
+      ? this.occlusion.render(renderer, depthTexture!, this.scene.textures[2], width, height, camera)
+      : this.open;
     this.measure.render(renderer, this.average);
-    u.uGlowScale.value = env?.bloom.scale ?? 0;
-    if (env && env.bloom.scale > 0) u.uGlow.value = this.renderGlow(renderer, env);
+    u.uGlowScale.value = (env?.bloom.scale ?? 0) * this.bloom;
+    if (env && env.bloom.scale > 0 && this.bloom > 0) u.uGlow.value = this.renderGlow(renderer, env);
     if (env) {
       const { toneMap, grades } = env;
       u.uOperator.value = toneMap.enabled ? toneMap.operator : -1;
@@ -150,7 +164,7 @@ export class PostProcess {
 
   get materials() { return [...this.occlusion.materials, ...[this.measure, this.bright, this.blur, this.film].map(({ material }) => material)]; }
   dispose() {
-    for (const t of [this.scene, this.average, ...this.glow, this.occlusion, this.measure, this.bright, this.blur, this.film, this.plain]) t.dispose();
+    for (const t of [this.scene, this.average, ...this.glow, this.occlusion, this.measure, this.bright, this.blur, this.film, this.plain, this.open]) t.dispose();
     for (const t of this.tables.values()) t?.dispose();
   }
 }

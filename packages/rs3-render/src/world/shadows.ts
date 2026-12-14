@@ -17,6 +17,13 @@ export class Shadows {
     this.far = new SunShadow(env, "uFarShadowMap", "uFarShadowMatrix", 288, 500, 4096);
   }
 
+  /** Texels across the near and far maps from now on; the far one is drawn again at once, at its new size. */
+  resize(near: number, far: number) {
+    this.near.resize(near);
+    this.far.resize(far);
+    this.farOf.at = 0;
+  }
+
   /** Around where the view meets the ground, at most 40 tiles ahead of the camera. */
   draw(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: THREE.Object3D, camera: THREE.Camera, ground: number, sun: THREE.Vector3) {
     const e = camera.matrixWorld.elements, down = e[9];

@@ -36,6 +36,8 @@ import { Shadows } from "./shadows.ts";
 import { Skies } from "./sky.ts";
 import { locPickMaterials, mapWall } from "../locScene.ts";
 import { cameraOver, pictureOfScene } from "./squarePicture.ts";
+import { DEFAULT_GRAPHICS, radiusOf, usableGraphics, type GraphicsOptions } from "../graphics.ts";
+import type { MapEnvironment } from "../../../rs3-formats/src/environment.ts";
 
 /**
  * Draws the world (ADR-0004) with three.js on its own canvas, from what the world worker makes of the cache. The client
@@ -44,7 +46,8 @@ import { cameraOver, pictureOfScene } from "./squarePicture.ts";
  * World axes: 1 unit = 1 tile, x = east, y = up, z = -north.
  */
 export type { ActorState } from "./actorLayer.ts";
-export interface Rs3WorldOptions { cacheBase: string; workerUrl: string | URL; radius?: number; maxVisualLevel?: number }
+export type { GraphicsOptions } from "../graphics.ts";
+export interface Rs3WorldOptions { cacheBase: string; workerUrl: string | URL; radius?: number; maxVisualLevel?: number; graphics?: Partial<GraphicsOptions> }
 
 /** Locs as drawn: `slot` is their number in picked pixels. */
 /** The tiles of a layer where items lie on something, and how high. Found once, since a layer is replaced and never changed. */
@@ -108,6 +111,8 @@ export class Rs3ThreeWorldRenderer {
   private lights = new PointLights();
   readonly env = createEnvUniforms(this.lights);
   private envs = new Map<string, EnvState>();
+  /** the environments as the cache has them, so their fog can be made again for another draw distance */
+  private envsRaw = new Map<string, MapEnvironment>();
   private readonly envChange = new EnvChange();
   private get envNow() { return this.envChange.now; }
   private roofs = new RoofMask();
@@ -139,8 +144,11 @@ export class Rs3ThreeWorldRenderer {
   private readonly picker = new Picker();
   private raycaster = new THREE.Raycaster();
   private cam: CameraState = { focusX: 3222, focusY: 3218, plane: 0, yaw: 0, pitch: 256, zoom: 18 };
-  readonly radius: number;
+  /** map squares kept around the focus; follows the draw distance (graphics.ts) unless the constructor was told */
+  radius: number;
   readonly maxVisualLevel: number;
+  /** what of the picture is drawn, and how finely; `setGraphics` changes it while the game runs */
+  graphics: GraphicsOptions = { ...DEFAULT_GRAPHICS };
   readonly log: SquareLoadStats[] = [];
   /** bytes the worker has read of the cache, for telling someone who waits */
   fetched = 0;
@@ -255,7 +263,9 @@ export class Rs3ThreeWorldRenderer {
   onError: (message: string) => void = (m) => console.error("[rs3-world]", m);
 
   constructor(opts: Rs3WorldOptions) {
-    this.radius = opts.radius ?? 1;
+    this.graphics = usableGraphics(opts.graphics);
+    this.radius = opts.radius ?? (opts.graphics ? radiusOf(this.graphics.drawDistance) : 1);
+    if (!opts.graphics) this.graphics.drawDistance = this.radius * 64 + 2; // as the fog was made before there were settings
     this.maxVisualLevel = opts.maxVisualLevel ?? 0;
     this.scene.background = new THREE.Color(0x87a8c8);
     this.castShadow(this.actorMaterials.models, this.poses.variant);
@@ -303,6 +313,42 @@ export class Rs3ThreeWorldRenderer {
       };
     });
     this.post({ type: "init", cacheBase: opts.cacheBase });
+    this.applyGraphics();
+  }
+
+  /** whether the camera has been put anywhere yet, so squares are being kept around it */
+  private placed = false;
+
+  /**
+   * Draw more or less of the picture from now on (graphics.ts). A shorter draw distance lets the far squares go and
+   * brings the fog nearer; a longer one asks for the squares it needs. The rest is switches on passes that already run.
+   */
+  setGraphics(asked: Partial<GraphicsOptions>) {
+    const before = this.graphics;
+    this.graphics = usableGraphics({ ...before, ...asked });
+    this.applyGraphics();
+    if (this.graphics.drawDistance !== before.drawDistance) {
+      for (const [key, raw] of this.envsRaw) this.envs.set(key, envState(raw, this.graphics.drawDistance));
+    }
+    this.radius = radiusOf(this.graphics.drawDistance);
+    if (this.placed) {
+      // a shorter draw distance lets the far squares go now, not a square's walk later
+      const sx = Math.floor(this.cam.focusX / 64), sy = Math.floor(this.cam.focusY / 64);
+      for (const sq of [...this.squares.values()]) {
+        if (Math.abs(sq.sx - sx) > this.radius || Math.abs(sq.sy - sy) > this.radius) this.unload(sq);
+      }
+      this.streamAround(this.cam.focusX, this.cam.focusY);
+    }
+  }
+
+  private applyGraphics() {
+    const g = this.graphics;
+    this.output.bloom = g.bloom;
+    this.output.ambientOcclusion = g.ambientOcclusion;
+    this.output.setSamples(g.samples);
+    this.water.reflections = g.waterReflections;
+    this.water.setSamples(Math.min(4, g.samples));
+    this.shadows.resize(g.shadowMapSize, g.farShadowMapSize);
   }
 
   /**
@@ -343,7 +389,7 @@ export class Rs3ThreeWorldRenderer {
   private readonly sky = new Skies(this.materials, this.env, (message) => { this.ready.then(() => this.post(message)); });
   private readonly shadows = new Shadows(this.env);
   private drawShadows() {
-    const there = !!this.envNow && this.envNow.sunDir.y > 0.02 && this.envNow.shadowStrength > 0, { focusX, focusY, plane } = this.cam;
+    const there = this.graphics.shadows && !!this.envNow && this.envNow.sunDir.y > 0.02 && this.envNow.shadowStrength > 0, { focusX, focusY, plane } = this.cam;
     this.env.uShadow.value.z = 0;
     if (!there) return;
     this.shadows.draw(this.renderer, this.scene, this.root, this.camera, this.groundHeight(focusX, focusY, plane), this.envNow!.sunDir);
@@ -433,6 +479,7 @@ export class Rs3ThreeWorldRenderer {
   }
 
   setCamera(s: CameraState) {
+    this.placed = true;
     this.cam = s;
     this.setFov(FOV);
     const yaw = (s.yaw / 2048) * Math.PI * 2, pitch = (s.pitch / 2048) * Math.PI * 2, { behind, height } = cameraStand(s.pitch, s.zoom);
@@ -448,6 +495,7 @@ export class Rs3ThreeWorldRenderer {
 
   /** Camera at one point looking at another, for cutscenes: tiles, heights above the sea; `fov` in degrees. */
   setFreeCamera(from: { x: number; y: number; height: number }, at: { x: number; y: number; height: number }, plane: number, fov: number) {
+    this.placed = true;
     this.cam = { ...this.cam, focusX: at.x, focusY: at.y, plane };
     this.setFov(fov);
     this.camera.position.set(from.x, from.height, -from.y);
@@ -528,7 +576,7 @@ export class Rs3ThreeWorldRenderer {
 
   private onSquare(m: Extract<FromWorker, { type: "square" }>) {
     const key = `${m.sx},${m.sy}`;
-    if (m.env) this.envs.set(key, envState(m.env, this.radius * 64 + 2));
+    if (m.env) { this.envsRaw.set(key, m.env); this.envs.set(key, envState(m.env, this.graphics.drawDistance)); }
     const old = this.squares.get(key);
     const p = this.pending.get(key);
     this.pending.delete(key);
@@ -625,7 +673,8 @@ export class Rs3ThreeWorldRenderer {
     this.aimRay(screenX, screenY);
     const targets = [...this.squares.values()].flatMap((s) => [...(s.terrain ? [s.terrain] : []), ...s.upper]), { plane } = this.cam;
     const hit = this.raycaster.intersectObjects(targets, false).find(({ point, object }) => !this.roofs.hides(point.x, -point.z, object.userData.level));
-    const { origin, direction } = this.raycaster.ray, ratio = devicePixelRatio, { width, height } = this.renderer.domElement;
+    const { origin, direction } = this.raycaster.ray, { width, height } = this.renderer.domElement;
+    const ratio = width / Math.max(1, this.renderer.domElement.clientWidth); // the picture's pixels for one of the page, render scaling included
     /** the loc that is drawn there; asking the card takes a while, and it is seldom needed */
     let drawn: PickResult | undefined;
     const loc = () => { drawn ??= this.pickAt(Math.floor(screenX * ratio), Math.floor(screenY * ratio), width, height); return drawn?.kind === "loc" ? drawn : null; };
@@ -664,6 +713,12 @@ export class Rs3ThreeWorldRenderer {
   /** Height in tiles at a corner of a tile, on a level of the map. */
   private cornerHeight(x: number, y: number, dx: number, dy: number, level: number) {
     return (this.squares.get(`${x >> 6},${y >> 6}`)?.heights?.[level * 4356 + ((x & 63) + dx + 1) * 66 + (y & 63) + dy + 1] ?? 0) / TILE_UNITS;
+  }
+
+  /** What is drawn at a point of the page (CSS pixels relative to the canvas), whatever the render scaling. */
+  pickAtPage(x: number, y: number): PickResult {
+    const { width, height, clientWidth } = this.renderer.domElement, ratio = width / Math.max(1, clientWidth);
+    return this.pickAt(Math.floor(x * ratio), Math.floor(y * ratio), width, height);
   }
 
   /** What is drawn at pixel (x, y) of the canvas, which is `width` x `height` of them. */

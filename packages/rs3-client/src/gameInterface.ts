@@ -47,6 +47,8 @@ const CTRL = 1, ALT = 2, SHIFT = 4, NOTHING_HELD = 8;
 const MAX_AREAS = 12;
 const FADE_MS = 400;
 const LOADING = 499;
+/** The settings window's graphics tab, empty in the cache (docs/formats/interfaces.md). */
+const GRAPHICS_TAB = 1426;
 /** Holding the world map and moving the mouse fewer pixels than this is a click on it. */
 const DRAG_FROM = 4;
 const SAVED_OPTIONS = "interface options";
@@ -188,6 +190,19 @@ export class GameInterface {
 
   /** Whether the game's own "LOADING" lies over everything. */
   get isCovered() { return this.hud.holder(LOADING) !== undefined; }
+
+  /**
+   * Where the settings window's graphics tab (interface 1426) lies on the page, or null when it is not open.
+   * The tab is empty in the cache, as the live client draws it itself, so the client draws its controls there
+   * (graphicsPanel.ts); its place is the mount the server put it in, as laid out with everything else.
+   */
+  graphicsTab(): { x: number; y: number; width: number; height: number } | null {
+    const uid = this.hud.holder(GRAPHICS_TAB);
+    const box = uid === undefined ? undefined : this.hud.layout().shown.get(uid)?.box;
+    if (!box || box.width <= 0 || box.height <= 0) return null;
+    const s = this.scale;
+    return { x: box.x * s, y: box.y * s, width: box.width * s, height: box.height * s };
+  }
 
   /** Whether it can be seen with everything in place. */
   get stands() { return this.laidOut && !this.hud.isBusy; }

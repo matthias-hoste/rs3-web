@@ -70,7 +70,7 @@ export class SunShadow {
   private dummy = new THREE.Vector3();
 
   private readonly extent: number;
-  private readonly texels: number;
+  private texels: number;
   private readonly depth: number;
   private readonly matrix: THREE.Matrix4;
   private readonly shown: { value: THREE.Texture | null };
@@ -133,6 +133,13 @@ export class SunShadow {
       for (const [mesh, mat] of swapped) mesh.material = mat;
       for (const o of hidden) o.visible = true;
     }
+  }
+
+  /** Texels across the map from now on, for a computer that cannot draw the large one every frame. */
+  resize(texels: number) {
+    if (texels === this.texels) return;
+    this.texels = texels;
+    this.target.setSize(texels, texels);
   }
 
   dispose() {

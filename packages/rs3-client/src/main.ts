@@ -15,6 +15,8 @@ import { targetOf } from "./entities/target.ts";
 import { WorldMenu } from "./entities/worldMenu.ts";
 import { FollowCamera } from "./followCamera.ts";
 import { GameInterface, savedOptions, type InterfaceHost } from "./gameInterface.ts";
+import { GraphicsPanel } from "./graphicsPanel.ts";
+import { keepGraphics, rendererGraphics, savedGraphics, type GraphicsSettings } from "./graphicsSettings.ts";
 import { ModelPictures } from "../../rs3-ui/src/hud/models.ts";
 import { listen } from "./listen.ts";
 import { leaveGame, LoginScreen, tokenOf, wasLeft } from "./login.ts";
@@ -43,7 +45,9 @@ const NO_SONG = -1, NOWHERE: MapView = { x: 0, y: 0, plane: 0, heading: 0 };
 async function start() {
   showStatus("Loading…");
   const cache = await CacheClient.connect(cacheBase).catch(() => { throw new Error(`The game's files at ${cacheBase} do not answer.`); });
-  const world = new Rs3ThreeWorldRenderer({ cacheBase, workerUrl: "/world-worker.js", radius: 2, maxVisualLevel: 3 });
+  // the graphics this computer chose last time (graphicsSettings.ts); Ultra, as it always was, on a first visit
+  let graphics: GraphicsSettings = savedGraphics();
+  const world = new Rs3ThreeWorldRenderer({ cacheBase, workerUrl: "/world-worker.js", maxVisualLevel: 3, graphics: rendererGraphics(graphics) });
   world.attach(canvas);
   const camera = new FollowCamera();
 
@@ -145,9 +149,22 @@ async function start() {
   const say = (...lines: string[]) => { showStatus(lines.join("\n")); login.tell(lines.join("<br>")); };
 
   let ratio = 0;
-  const resize = () => { ratio = devicePixelRatio; world.resize(innerWidth, innerHeight, devicePixelRatio); overheads.resize(); for (const screen of [ui, login.ui]) screen?.resize(); };
+  const resize = () => {
+    ratio = devicePixelRatio;
+    // game render scaling: the world picture finer or coarser than the page, the interface as it was
+    world.resize(innerWidth, innerHeight, devicePixelRatio * graphics.renderScaling / 100);
+    overheads.resize();
+    for (const screen of [ui, login.ui]) screen?.resize();
+  };
   addEventListener("resize", resize);
   resize();
+  // the settings window's graphics tab is the client's to draw (graphicsPanel.ts); a choice applies at once and is kept
+  const panel = new GraphicsPanel(graphics, (chosen) => {
+    graphics = chosen;
+    keepGraphics(graphics);
+    world.setGraphics(rendererGraphics(graphics));
+    resize();
+  });
   listen(canvas, camera, front, pressRun);
   const menu = new WorldMenu(world, entities, vars, go);
   const mouse = new Mouse({ canvas, world, menu, ui: front, walk: walkTo, mark: (x, y, colour) => showMarker(x, y, colour) });
@@ -160,6 +177,7 @@ async function start() {
     if (ratio !== devicePixelRatio) resize(); // moved to another screen, which is no event
     camera.update(dt);
     login.ui?.update(passed, NOWHERE);
+    panel.place(ui?.graphicsTab() ?? null); // over the graphics tab while it is open, gone when it closes
     status.hidden = !!login.ui?.laidOut || !!ui?.isCovered; // they say the same themselves
     const { me } = entities;
     if (!me) return;
