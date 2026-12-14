@@ -203,7 +203,7 @@ As of 2026-12-13, measured with `try-ui.ts` (by a click, or opened by hand with 
 | Friends, friends chat, clan, group | 550, 1427, 1110, 1519 | 1431:0: 17, 18/2, 18/3, 18/4 | opens, empty | `friend_*`, `clan_*`, `activeclan*`, `player_group_*` | all, with new packets |
 | Familiar | [U] | 1431:0,30 | nothing appears | [U] | open it |
 | Minigames (18) | 1344; panel 1661 | 1431:0,13/4 | nothing appears; 1344 fills by hand | none | open it |
-| Settings (9) | 365, 1426, 1444, 187+429, 567 | 1433:15 | works, not every control | none near | some kinds of control |
+| Settings (9) | 365, 1426, 1444, 187+429, 567 | 1433:15 | works, not every control; the graphics tab (1426) is claimed by mjreed1295-lab, 2026-12-14 | none near | some kinds of control |
 | Edit mode | 1475 | 1433:22 | works | none near | none known |
 | Adventure guide (3) | 870, 1628 | 1319:46 or 1433:6,0 | opens after the tutorial; achievement data is fetched as one index so the guide can fill | none that matter | paths, rewards |
 | Skill guide (15) | 1218, 1217 | 1466:7 | works | none | none known |
