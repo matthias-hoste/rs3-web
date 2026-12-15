@@ -19,12 +19,13 @@ const ZOO: Tile = { x: 2596, y: 3270, plane: 0 }, WEST_ARDY: Tile = { x: 2695, y
   FALADOR: Tile = { x: 2957, y: 3195, plane: 0 }, EDGEVILLE: Tile = { x: 3113, y: 3526, plane: 0 },
   WISPS: Tile = { x: 3312, y: 3587, plane: 0 }, SPIDERS: Tile = { x: 3075, y: 3366, plane: 0 },
   COWS: Tile = { x: 2884, y: 3483, plane: 0 }, SHEEP: Tile = { x: 2923, y: 3320, plane: 0 },
-  BEARS: Tile = { x: 2633, y: 3274, plane: 0 };
+  BEARS: Tile = { x: 2633, y: 3274, plane: 0 }, GOBLIN: Tile = { x: 2996, y: 3201, plane: 0 },
+  BUTTERFLY: Tile = { x: 2958, y: 3202, plane: 0 };
 
 test("Examine says a sentence of ours for the generic creatures, sampled across the map", options, async () => {
   const places = [ZOO, WEST_ARDY, HOBGOBLINS, BATS, VARROCK, PALACE, HILLS, KHARIDIAN, TROLLS, TAVERLEY,
     WILDERNESS, CANIFIS, DEEP_WILDERNESS, SLAYER_TOWER, GHOSTS, ABYSSAL, FALADOR, EDGEVILLE, WISPS, SPIDERS,
-    COWS, SHEEP, BEARS];
+    COWS, SHEEP, BEARS, GOBLIN, BUTTERFLY];
   const { enter } = await playWorld({ start: ZOO, load: places }), me = await enter("Ann");
   const look = async (at: Tile, npc: number) => {
     await me.go(at); me.news(); await me.examineNpc(npc);
@@ -56,10 +57,10 @@ test("Examine says a sentence of ours for the generic creatures, sampled across 
 
   // The rest of the numbers of names begun in examines.ts say the same as their first numbers.
   assert.match(await look(FALADOR, 2682), /inside of every wall/); // rat, another number
-  assert.match(await look(FALADOR, 11235), /does the sums badly/); // goblin, another number
+  assert.match(await look(GOBLIN, 11235), /does the sums badly/); // goblin, another number
   assert.match(await look(EDGEVILLE, 5333), /without permission/); // skeleton, another number
   assert.match(await look(WISPS, 2266), /how stories start/); // will o' the wisp, another number
-  assert.match(await look(FALADOR, 154), /in no hurry at all/); // butterfly, another number
+  assert.match(await look(BUTTERFLY, 154), /in no hurry at all/); // butterfly, another number
   assert.match(await look(SPIDERS, 59), /every one of them too long/); // giant spider, another number
   assert.match(await look(COWS, 14997), /better fed than most of Lumbridge/); // cow, another number
   assert.match(await look(SHEEP, 22655), /ready for the shears/); // sheep, another number
