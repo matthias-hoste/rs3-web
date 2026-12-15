@@ -18,12 +18,13 @@ const ZOO: Tile = { x: 2596, y: 3270, plane: 0 }, WEST_ARDY: Tile = { x: 2695, y
   GHOSTS: Tile = { x: 2465, y: 3220, plane: 0 }, ABYSSAL: Tile = { x: 3220, y: 3649, plane: 0 },
   FALADOR: Tile = { x: 2957, y: 3195, plane: 0 }, EDGEVILLE: Tile = { x: 3113, y: 3526, plane: 0 },
   WISPS: Tile = { x: 3312, y: 3587, plane: 0 }, SPIDERS: Tile = { x: 3075, y: 3366, plane: 0 },
-  COWS: Tile = { x: 2884, y: 3483, plane: 0 }, SHEEP: Tile = { x: 2923, y: 3320, plane: 0 };
+  COWS: Tile = { x: 2884, y: 3483, plane: 0 }, SHEEP: Tile = { x: 2923, y: 3320, plane: 0 },
+  BEARS: Tile = { x: 2633, y: 3274, plane: 0 };
 
 test("Examine says a sentence of ours for the generic creatures, sampled across the map", options, async () => {
   const places = [ZOO, WEST_ARDY, HOBGOBLINS, BATS, VARROCK, PALACE, HILLS, KHARIDIAN, TROLLS, TAVERLEY,
     WILDERNESS, CANIFIS, DEEP_WILDERNESS, SLAYER_TOWER, GHOSTS, ABYSSAL, FALADOR, EDGEVILLE, WISPS, SPIDERS,
-    COWS, SHEEP];
+    COWS, SHEEP, BEARS];
   const { enter } = await playWorld({ start: ZOO, load: places }), me = await enter("Ann");
   const look = async (at: Tile, npc: number) => {
     await me.go(at); me.news(); await me.examineNpc(npc);
@@ -37,7 +38,7 @@ test("Examine says a sentence of ours for the generic creatures, sampled across 
   assert.match(await look(ZOO, 107), /no interest in negotiation/); // scorpion
   assert.match(await look(ZOO, 95), /quieter/); // white wolf
   assert.match(await look(ZOO, 116), /it is looking at you/); // cyclops
-  assert.match(await look(ZOO, 105), /never a good sign/); // grizzly bear
+  assert.match(await look(BEARS, 105), /never a good sign/); // grizzly bear
   assert.match(await look(WEST_ARDY, 112), /old as the hills/); // moss giant
   assert.match(await look(HOBGOBLINS, 2686), /proud of both/); // hobgoblin
   assert.match(await look(BATS, 78), /wings like sails/); // giant bat
