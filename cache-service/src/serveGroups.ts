@@ -53,8 +53,17 @@ export function serveGroups(store: GroupStore, whole = WHOLE_INDEXES) {
   const packing = new Map<string, Promise<Buffer>>();
   const group = async (major: number, minor: number) => decompressContainer(await store.getGroup(major, minor));
   async function index(major: number) {
-    const groups = await Promise.all([...(await store.refTable(major)).groups.keys()].map(async (id): Promise<[number, Uint8Array][]> => {
-      try { return [[id, await group(major, id)]]; } catch (e) { if (e instanceof CacheNotFoundError) return []; throw e; }
+    const ids = [...(await store.refTable(major)).groups.keys()];
+    const groups: [number, Uint8Array][][] = new Array(ids.length);
+    let next = 0;
+    // Bounded: a whole index can hold thousands of groups, and opening them all at once
+    // runs into the operating system's open-file limit (EMFILE on Windows).
+    await Promise.all(Array.from({ length: Math.min(16, ids.length) }, async () => {
+      while (next < ids.length) {
+        const at = next++, id = ids[at];
+        try { groups[at] = [[id, await group(major, id)]]; }
+        catch (e) { if (e instanceof CacheNotFoundError) groups[at] = []; else throw e; }
+      }
     }));
     return packGroups(groups.flat());
   }

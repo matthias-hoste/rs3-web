@@ -18,6 +18,7 @@ All facts of one quest: `node tools/quest.ts "<name>"`. All quests of free playe
 | The Blood Pact | 335 | 10 to 60 | 3244,3198 Lumbridge graveyard | `content/quests/bloodPact.ts` |
 | Goblin Diplomacy | 137 | 1 to 6 | 2957,3510 Goblin Village | `content/quests/goblinDiplomacy.ts`; played through by mouse. Left out on purpose: its two Treasure Hunter keys, as this game has no Treasure Hunter |
 | Necromancy! | 493 | 5 to 70 | 3103,3312 the portal outside Draynor | `content/quests/necromancy.ts` ([what it is made of](mechanics/necromancy.md#the-quest-necromancy)) |
+| Sheep Shearer (miniquest) | 173 | 1 to 21 | 3206,3290 Fred's farm | `content/quests/sheepShearer.ts`; shearing for everyone in `content/skills/shearing.ts`, Fred in `content/npcs/fred.ts` (mjreed1295-lab, 2026-12-14) |
 
 ## Good first ones
 
@@ -25,7 +26,6 @@ The engine has all they need, as far as known. Best first on top.
 
 | Quest | Config | Stages | Start | Size | What there is to do besides talk | Claimed by, date, port |
 |---|---|---|---|---|---|---|
-| Sheep Shearer (miniquest) | 173 | 1 to 21 | 3206,3290 Fred's farm | S | Shearing, as a craft for everyone (`content/skills/shearing.ts`): sheep 32638, shorn 32639. Only two or three of them stand at the farm, and one is The Thing (3579). Fred (758) is there. The wheel works. The variable counts the balls handed in [I] | |
 | Witch's Potion (miniquest) | 178 | 1 to 3 | 2968,3206 Rimmington | S | Four ingredients, one from a rat; the cauldron changes at 2 | |
 | Gunnar's Ground | 341 | 5 to 100 | 3099,3422 Barbarian Village | M | Nearly all talk; the NPCs and the village's sign change with varbits of their own; Jeffery (637) and one of the Gudruns (2866) to put down; needs Crafting 5 | |
 | Imp Catcher | 72 | 1 to 2 | 3109,3148 floor 1 of the Wizards' Tower | M | Four imps in four places, one task each, in any order: nothing between begun and done, so the beads need variables of their own; a race around an altar | |
