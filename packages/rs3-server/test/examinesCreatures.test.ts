@@ -28,10 +28,14 @@ test("Examine says a sentence of ours for the generic creatures, sampled across 
     COWS, SHEEP, BEARS, GOBLIN, BUTTERFLY];
   const { enter } = await playWorld({ start: ZOO, load: places }), me = await enter("Ann");
   const look = async (at: Tile, npc: number) => {
-    await me.go(at); me.news(); await me.examineNpc(npc);
-    const said = of(me.news(), "message").map((m) => m.text);
-    assert.equal(said.length, 1, `one line for ${npc}`);
-    return said[0];
+    // Creatures wander; one may be behind a fence when first asked. Ask again until it answers.
+    for (let attempt = 0; attempt < 12; attempt++) {
+      await me.go(at); me.news(); await me.examineNpc(npc);
+      const said = of(me.news(), "message").map((m) => m.text);
+      if (said.length === 1) return said[0];
+      assert.equal(said.length, 0, `one line for ${npc}`);
+    }
+    assert.fail(`one line for ${npc}`);
   };
   assert.match(await look(ZOO, 131), /great dignity and greater secrets/); // penguin
   assert.match(await look(ZOO, 132), /deciding what to steal first/); // monkey
