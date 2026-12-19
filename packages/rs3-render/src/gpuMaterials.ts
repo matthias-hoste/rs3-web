@@ -41,7 +41,7 @@ export class GpuMaterials {
       renderer.state.bindTexture(gl.TEXTURE_2D_ARRAY, texture);
       gl.texStorage3D(gl.TEXTURE_2D_ARRAY, mipLevels(a.size), formatOf(gl, a.colour), a.size, a.size, layersOf(i, this.share));
       gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-      if (anisotropy) gl.texParameterf(gl.TEXTURE_2D_ARRAY, anisotropy.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(16, gl.getParameter(anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+      if (anisotropy) gl.texParameterf(gl.TEXTURE_2D_ARRAY, anisotropy.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(a.colour ? 8 : 4, gl.getParameter(anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
       this.arrays[i].sourceTexture = texture;
       // the first thing written to a level makes the driver clear all of it, which takes a while: let it begin
       for (let level = 0; level < mipLevels(a.size); level++) gl.compressedTexSubImage3D(gl.TEXTURE_2D_ARRAY, level, 0, 0, 0, 4, 4, 1, formatOf(gl, a.colour), new Uint8Array(16));

@@ -59,8 +59,10 @@ export class AmbientOcclusion {
       pixel = vec4(sum / weights);
     }`);
 
-  render(renderer: THREE.WebGLRenderer, depth: THREE.Texture, normals: THREE.Texture, width: number, height: number, camera: THREE.PerspectiveCamera): THREE.Texture {
-    for (const t of [this.raw, this.half, this.smooth]) t.setSize(width, height);
+  /** At half the size of the scene (`width` x `height`), which is smoothed and then stretched over it. */
+  render(renderer: THREE.WebGLRenderer, depth: THREE.Texture, normals: THREE.Texture, sceneWidth: number, sceneHeight: number, camera: THREE.PerspectiveCamera): THREE.Texture {
+    const width = Math.max(1, Math.ceil(sceneWidth / 2)), height = Math.max(1, Math.ceil(sceneHeight / 2));
+    for (const t of [this.raw, this.half, this.smooth]) if (t.width !== width || t.height !== height) t.setSize(width, height);
     this.look.uniforms.uDepth.value = this.blur.uniforms.uDepth.value = depth;
     this.look.uniforms.uNormals.value = normals;
     this.look.uniforms.uView.value.setFromMatrix4(camera.matrixWorldInverse);

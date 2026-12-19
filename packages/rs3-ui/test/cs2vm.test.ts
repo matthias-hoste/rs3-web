@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Cs2Vm, Cs2VmError, type Cs2Environment } from "../src/cs2vm.ts";
+import { Cs2Vm, Cs2VmError, DataNotLoaded, type Cs2Environment } from "../src/cs2vm.ts";
 import { decodeScript, opcodeTableFromEntries, type Cs2Script, type Cs2Instruction, type Cs2Operand } from "../../rs3-formats/src/cs2.ts";
 
 const int = (value: number): Cs2Operand => ({ kind: "int", value });
@@ -139,4 +139,36 @@ test("values left by a failed or unbalanced script do not reach the next run", (
   assert.deepEqual(vm.run(empty), { ints: [], strings: [], longs: [] });
   assert.deepEqual(vm.run(unbalanced).ints, [8]);
   assert.deepEqual(vm.run(empty).ints, []);
+});
+
+test("a command whose data is not loaded leaves all three stacks as they were, and resume carries on", () => {
+  let loaded = false, calls = 0;
+  const env: Cs2Environment = {
+    loadScript: noEnv.loadScript,
+    command(instr, vm) {
+      if (instr.name !== "needs_data") return noEnv.command(instr, vm);
+      calls++;
+      const n = vm.popInt(), s = vm.popString(), l = vm.popLong(); // takes its inputs, then finds the data missing
+      if (!loaded) { vm.pushInt(-1); throw new DataNotLoaded(); }
+      vm.pushInt(n * 2); vm.pushString(s + "!"); vm.pushLong(l + 1n);
+    },
+  };
+  const s = script({
+    instructions: [
+      I(0, "push_constant_int", int(9)),
+      I(1, "push_long_constant", { kind: "long", value: 4n }),
+      I(2, "push_constant_string", str("a")),
+      I(3, "push_constant_int", int(21)),
+      I(4, "needs_data"),
+      I(5, "return"),
+    ],
+  });
+  const vm = new Cs2Vm(env);
+  assert.throws(() => vm.run(s), DataNotLoaded);
+  assert.deepEqual([vm.intStack, vm.stringStack, vm.longStack], [[9, 21], ["a"], [4n]]);
+  assert.throws(() => vm.resume(), DataNotLoaded); // still not there: put back again
+  assert.deepEqual([vm.intStack, vm.stringStack, vm.longStack], [[9, 21], ["a"], [4n]]);
+  loaded = true;
+  assert.deepEqual(vm.resume(), { ints: [9, 42], strings: ["a!"], longs: [5n] });
+  assert.equal(calls, 3);
 });

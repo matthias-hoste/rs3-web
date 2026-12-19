@@ -55,23 +55,27 @@ const fragmentShader = /* glsl */ `
   void addLayer(int i, vec2 world, vec2 dx, vec2 dy, inout vec3 albedo, inout vec3 bump, inout float exponent) {
     float w = vWeights[i];
     if (vSlots[i] > NO_MATERIAL) { albedo += vColor * vColor * w; bump.z += w; return; }
-    Material m = readMaterial(vSlots[i]);
-    float grey = floor(m.grey * 16.0) * 16.0 / 255.0;
-    vec3 tint = mix(vColor, vec3(148.0 / 255.0), grey) * (1.0 + floor(m.brightness * 16.0) / 15.0);
+    // only what ground uses of the material (readMaterial has the layout): maps, glow, exponent, grey and brightness
+    int slot = int(vSlots[i]);
+    vec4 r0 = texelFetch(uMaterials, ivec2(0, slot), 0), r1 = texelFetch(uMaterials, ivec2(1, slot), 0);
+    float mExponent = texelFetch(uMaterials, ivec2(3, slot), 0).x, glowScale = texelFetch(uMaterials, ivec2(4, slot), 0).z;
+    vec2 greyBrightness = texelFetch(uMaterials, ivec2(6, slot), 0).xy;
+    float grey = floor(greyBrightness.x * 16.0) * 16.0 / 255.0;
+    vec3 tint = mix(vColor, vec3(148.0 / 255.0), grey) * (1.0 + floor(greyBrightness.y * 16.0) / 15.0);
     vec3 layer = tint * tint;
     vec2 at = world / vPeriods[i];
     dx /= vPeriods[i]; dy /= vPeriods[i];
-    if (m.diffuse.x >= 0.0) layer *= sampleMap(m.diffuse, at, dx, dy).rgb;
+    if (r0.x >= 0.0) layer *= sampleMap(r0.xyz, at, dx, dy).rgb;
     vec3 n = vec3(0.0, 0.0, 1.0);
-    if (m.normal.x >= 0.0) {
-      vec4 t = sampleMap(m.normal, at, dx, dy);
-      n = unpackNormal(t, m.normalScale);
-      layer *= 1.0 + t.r * m.glowScale;
+    if (r1.x >= 0.0) {
+      vec4 t = sampleMap(r1.xyz, at, dx, dy);
+      n = unpackNormal(t, r1.w);
+      layer *= 1.0 + t.r * glowScale;
     }
     if (uMapLight > 0.5) { vec3 flatter = mix(tint, sqrt(layer / max(tint, 0.004)), grey); layer = flatter * flatter; }
     albedo += layer * w;
     bump += n * w;
-    exponent = max(exponent, min(m.exponent, 32.0));
+    exponent = max(exponent, min(mExponent, 32.0));
   }
 
   void main() {
@@ -105,6 +109,6 @@ export function terrainGeometry(t: BoundTerrain) {
   g.setAttribute("aTint", new THREE.BufferAttribute(t.tints, 4, true));
   g.setIndex(new THREE.BufferAttribute(t.indices, 1));
   g.computeBoundingSphere(); g.computeBoundingBox();
-  releaseAfterUpload(g, ["position", "normal", "index"]); // the ones that finding the tile under the mouse reads
+  releaseAfterUpload(g, ["position", "index"]); // the ones that finding the tile under the mouse reads (pickTile)
   return g;
 }

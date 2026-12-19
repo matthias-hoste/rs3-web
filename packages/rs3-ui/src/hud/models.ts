@@ -152,7 +152,10 @@ export class ModelPictures {
 
   /** A 36x32 picture of an item as a slot shows it, without the amount; null until it has loaded. */
   itemIcon(id: number, amount: number, { outline, shadow }: IconOptions): HTMLCanvasElement | null {
-    const name = `icon ${id} ${amount} ${outline} ${shadow}`, known = this.pictures.get(name);
+    // the amount only picks which item of a pile is shown: kept once for all amounts that show the same one
+    const plain = this.item(id), shownId = plain && itemShownFor(plain, id, amount);
+    if (shownId == null) return null;
+    const name = `icon ${shownId} ${outline} ${shadow}`, known = this.pictures.get(name);
     if (known) { this.keep(name, known); return known.image; }
     const pixels = this.iconPixels(id, amount, 1);
     if (!pixels) return null;

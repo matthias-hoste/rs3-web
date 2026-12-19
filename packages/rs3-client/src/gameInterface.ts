@@ -124,6 +124,8 @@ export class GameInterface {
   private scale = 1;
   private drawnAt = -1;
   private arrangedAt = -1;
+  /** the component that shows the menu line, found again when the interface is arranged anew */
+  private menuLine: { arranged: number; uid: number | undefined } = { arranged: -1, uid: undefined };
   /** components that change by themselves: the maps, and models that move */
   private lively: Placed[] = [];
   private stale = true;
@@ -254,7 +256,9 @@ export class GameInterface {
   // --- drawing
 
   private writeMenuLine() {
-    const { hud } = this, node = [...hud.layout().shown.values()].find(({ definition }) => definition.contentType === MENU_LINE), content = node?.definition.content, text = this.menu.line;
+    const { hud } = this, text = this.menu.line, { shown } = hud.layout();
+    if (this.menuLine.arranged !== hud.arranged) this.menuLine = { arranged: hud.arranged, uid: [...shown.values()].find(({ definition }) => definition.contentType === MENU_LINE)?.uid };
+    const node = this.menuLine.uid === undefined ? undefined : shown.get(this.menuLine.uid), content = node?.definition.content;
     if (node && content?.kind === "text" && content.text !== text) hud.components.edit(node.uid, { content: { ...content, text } });
   }
 

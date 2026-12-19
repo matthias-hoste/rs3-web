@@ -16,6 +16,10 @@ interface Host {
 
 /** Finding out what is under the mouse takes the graphics card a while: no more often than this. */
 const LOOK_EVERY_MS = 100;
+/** While only the view moves (the camera turning) and not the mouse. */
+const ORBIT_LOOK_MS = 200;
+/** While neither the mouse nor the view moves, only something walking under it changes it: so less often. */
+const IDLE_LOOK_MS = 500;
 /** Choosing up or down needs the menu. */
 const ASKS_FIRST = "Climb";
 
@@ -24,6 +28,12 @@ export class Mouse {
   private readonly host: Host;
   private at = { x: -1, y: -1 };
   private lookedAt = 0;
+  /** where the mouse was, and which view, when it last looked */
+  private lastX = NaN;
+  private lastY = NaN;
+  private lastViewVersion = -1;
+  /** a look whose answer is still on its way from the graphics card */
+  private pickingInFlight = false;
   /** the button went down on a menu or list that was open: that closes it, and the click is not for what is below */
   private chose = false;
   /** what the button went down on: the world, or the interface, with what a click does there. A click that ends on something else is none. */
@@ -45,18 +55,35 @@ export class Mouse {
   /** Once per drawn frame: what the hint at the mouse is about. */
   update(now: number) {
     const ui = this.host.ui();
-    if (!ui || ui.menu.open || now - this.lookedAt < LOOK_EVERY_MS) return;
+    if (!ui || ui.menu.open || this.pickingInFlight) return;
+    const { x, y } = this.at, view = this.host.world.viewVersion ?? 0;
+    const mouseMoved = x !== this.lastX || y !== this.lastY, viewChanged = view !== this.lastViewVersion;
+    if (now - this.lookedAt < (mouseMoved ? LOOK_EVERY_MS : viewChanged ? ORBIT_LOOK_MS : IDLE_LOOK_MS)) return;
     this.lookedAt = now;
-    ui.menu.hovered = this.at.x < 0 ? [] : this.entries(this.at.x, this.at.y);
+    this.lastX = x; this.lastY = y; this.lastViewVersion = view;
+    if (x < 0) { ui.menu.hovered = []; return; }
+    if (!this.host.menu.atAsync || ui.covers(x, y)) { ui.menu.hovered = this.entries(x, y); return; }
+    this.pickingInFlight = true;
+    const aim = ui.aim ?? null;
+    // stale when the mouse or the interface moved on while the graphics card was busy; not the view, which turns a little
+    // every frame while the camera does: the answer is a frame or two old then, which is better than none
+    const stale = () => this.host.ui() !== ui || ui.menu.open || this.at.x !== x || this.at.y !== y || (ui.aim ?? null) !== aim;
+    this.host.menu.atAsync(x, y, aim)
+      .then((found) => {
+        if (found === null) { this.lastX = NaN; return; } // the picker was busy: look again soon, not after the idle wait
+        if (!stale()) ui.menu.hovered = this.entries(x, y, found);
+      })
+      .catch(() => { if (!ui.menu.open) ui.menu.hovered = this.entries(x, y); })
+      .finally(() => { this.pickingInFlight = false; });
   }
 
-  /** Everything that can be done at a point; the first is what a click does. */
-  private entries(x: number, y: number): MenuEntry[] {
+  /** Everything that can be done at a point; the first is what a click does. `found`: what the menu found there already. */
+  private entries(x: number, y: number, found?: ReturnType<WorldMenu["at"]>): MenuEntry[] {
     const { world, menu, walk, mark } = this.host, ui = this.host.ui(), aim = ui?.aim ?? null;
     const done = (entry: MenuEntry, colour: MarkerColour): MenuEntry => ({ ...entry, act: () => { entry.act(); ui?.stopAim(); mark(x, y, colour); } });
     const cancel: MenuEntry = { kind: MenuKind.Other, verb: "Cancel", name: "", act: () => ui?.stopAim() };
     if (ui?.covers(x, y)) return [...ui.options(x, y).map((option) => ({ ...option, kind: MenuKind.Component })), cancel];
-    const { first, low } = menu.at(x, y, aim), tile = world.pickTile(x, y);
+    const { first, low } = found ?? menu.at(x, y, aim), tile = world.pickTile(x, y);
     const walking: MenuEntry[] = tile && !aim ? [done({ kind: MenuKind.Other, verb: "Walk here", name: "", act: () => walk(tile.x, tile.y) }, "yellow")] : [];
     return [...first.map((entry) => done(entry, "red")), ...walking, ...low.map((entry) => done(entry, "red")), cancel];
   }

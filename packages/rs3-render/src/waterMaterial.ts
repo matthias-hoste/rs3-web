@@ -127,14 +127,20 @@ export function createWaterMaterial(shared: GpuMaterials, env: EnvUniforms, scen
         }
         return wavesOf(2, uv[0], uv[1], DRIFT, 0.1);
       }
+      /** the waves as one corner's flow would make them */
+      vec3 cornerWaves(vec2 flow, vec2 stray, vec2 uv0, vec2 uv1, vec3 broad) {
+        vec2 a = alongFlow(0, uv0, flow, stray) + broad.xy * 0.5 * uLayer[0].y, b = alongFlow(1, uv1, flow, -stray) + broad.xy * 0.5 * uLayer[1].y;
+        return wavesOf(0, a, b, flow + stray, 0.8) + broad;
+      }
       vec3 waves(vec2 east_north) {
         vec2 uv0 = east_north * uWaves.z, uv1 = east_north * uWaves.w;
         vec3 broad = broadWaves(uv0, uv1), n = vec3(0.0);
-        for (int k = 0; k < 3; k++) {
-          vec2 flow = vFlow[k], stray = vStray[k];
-          vec2 a = alongFlow(0, uv0, flow, stray) + broad.xy * 0.5 * uLayer[0].y, b = alongFlow(1, uv1, flow, -stray) + broad.xy * 0.5 * uLayer[1].y;
-          n += (wavesOf(0, a, b, flow + stray, 0.8) + broad) * vCorner[k];
-        }
+        // the corners of most triangles flow alike: then once is enough, as their shares add up to 1.
+        // vFlow and vStray are flat, so this branch is the same for every pixel of a triangle; nothing per pixel may
+        // skip a corner, as the waves take derivatives (dFdx/dFdy), which need every pixel nearby on the same path
+        bool alike = vFlow[0] == vFlow[1] && vFlow[0] == vFlow[2] && vStray[0] == vStray[1] && vStray[0] == vStray[2];
+        if (alike) return normalize(cornerWaves(vFlow[0], vStray[0], uv0, uv1, broad)).xzy;
+        for (int k = 0; k < 3; k++) n += cornerWaves(vFlow[k], vStray[k], uv0, uv1, broad) * vCorner[k];
         return normalize(n).xzy;
       }
 

@@ -57,8 +57,8 @@ export class ParticleLayer {
     const eye = new THREE.Vector3().setFromMatrixPosition(this.camera.matrixWorld), right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0), up = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 1);
     const ahead = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 2).negate();
     const ordered = sprites.map((sprite) => { const at = toWorld(sprite.place).divideScalar(TILE_UNITS);
-      if (sprite.nearer) at.addScaledVector(eye.clone().sub(at).normalize(), sprite.nearer / TILE_UNITS);
-      return { sprite, at, depth: at.clone().sub(eye).dot(ahead) }; })
+      if (sprite.nearer) at.addScaledVector(SCRATCH_TOWARDS.subVectors(eye, at).normalize(), sprite.nearer / TILE_UNITS);
+      return { sprite, at, depth: SCRATCH_TOWARDS.subVectors(at, eye).dot(ahead) }; })
       .sort((a, b) => Number(a.sprite.additive) - Number(b.sprite.additive) || b.depth - a.depth);
     const { geometry } = this.mesh;
     if (ordered.length * 4 > geometry.getAttribute("position").count) this.resize(ordered.length * 2);
@@ -66,8 +66,8 @@ export class ParticleLayer {
     ordered.forEach(({ sprite: s, at }, i) => {
       let across = right, along = up;
       if (s.along && s.along.lengthSq() > 1e-8) {
-        along = toWorld(s.along).normalize();
-        across = along.clone().cross(s.normal ? toWorld(s.normal) : eye.clone().sub(at)).normalize();
+        along = toWorldInto(SCRATCH_ALONG, s.along).normalize();
+        across = SCRATCH_ACROSS.copy(along).cross(s.normal ? toWorldInto(SCRATCH_TOWARDS, s.normal) : SCRATCH_TOWARDS.subVectors(eye, at)).normalize();
       }
       const cos = Math.cos(s.turn), sin = Math.sin(s.turn);
       CORNERS.forEach(([cx, cy], corner) => {
@@ -98,6 +98,9 @@ export class ParticleLayer {
 
 /** Between the game's axes and those of three.js: north is the other way. */
 const toWorld = ({ x, y, z }: THREE.Vector3) => new THREE.Vector3(x, y, -z);
+const toWorldInto = (to: THREE.Vector3, { x, y, z }: THREE.Vector3) => to.set(x, y, -z);
+/** used over and over while drawing, so that each sprite makes no new ones */
+const SCRATCH_ALONG = new THREE.Vector3(), SCRATCH_ACROSS = new THREE.Vector3(), SCRATCH_TOWARDS = new THREE.Vector3();
 const triangleAt = (corners: ArrayLike<number>, i: number): Triangle => [0, 3, 6].map((c) => new THREE.Vector3(corners[i * 9 + c], corners[i * 9 + c + 1], -corners[i * 9 + c + 2]).multiplyScalar(TILE_UNITS)) as Triangle;
 
 function particleMaterial(shared: GpuMaterials, env: EnvUniforms) {

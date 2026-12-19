@@ -99,6 +99,9 @@ class PlayingSound implements Playing {
   private source: AudioBufferSourceNode | undefined;
   private level = 1;
   private stopping = false;
+  /** what `follow` last asked of the gain and the panning: the same again is left alone */
+  private lastGain = NaN;
+  private lastPan = NaN;
 
   constructor(context: AudioContext, sound: Sound, output: AudioNode, onEnd: () => void) {
     this.context = context;
@@ -118,6 +121,7 @@ class PlayingSound implements Playing {
     const { loops = 1, rate = NORMAL_RATE } = this.sound, playbackRate = (rate > 0 ? rate : NORMAL_RATE) / NORMAL_RATE;
     if (this.panner && buffer.numberOfChannels === 1) this.level = Math.SQRT2; // the panner takes this much off one channel in the middle
     this.gain.gain.value *= this.level;
+    this.lastGain = NaN;
     const source = this.source = new AudioBufferSourceNode(this.context, { buffer, playbackRate, loop: loops === ENDLESS || loops > 1 });
     source.connect(this.gain);
     source.onended = () => this.end();
@@ -128,9 +132,10 @@ class PlayingSound implements Playing {
 
   follow(listener: Listener) {
     if (!this.sound.at || !this.panner || this.stopping) return;
-    const heard = loudest(listener, this.sound.at);
-    this.glide(this.gain.gain, this.volume * this.level * (heard?.loudness ?? 0));
-    if (heard) this.glide(this.panner.pan, panning(listener, heard.place.point));
+    const heard = loudest(listener, this.sound.at), gain = this.volume * this.level * (heard?.loudness ?? 0);
+    if (!(Math.abs(gain - this.lastGain) < 1e-4)) { this.glide(this.gain.gain, gain); this.lastGain = gain; }
+    const pan = heard ? panning(listener, heard.place.point) : NaN;
+    if (heard && !(Math.abs(pan - this.lastPan) < 1e-4)) { this.glide(this.panner.pan, pan); this.lastPan = pan; }
   }
 
   stop() {
@@ -142,7 +147,11 @@ class PlayingSound implements Playing {
   }
 
   private glide(param: AudioParam, value: number) {
-    if (this.source) param.setTargetAtTime(value, this.context.currentTime, FOLLOW_SECONDS);
+    if (this.source) {
+      const now = this.context.currentTime;
+      param.cancelScheduledValues(now); // the glides before do not pile up
+      param.setTargetAtTime(value, now, FOLLOW_SECONDS);
+    }
     else param.value = value;
   }
 

@@ -18,7 +18,7 @@ import { ActorLayer, type ActorState } from "./actorLayer.ts";
 import type { RegionCollision } from "../../../rs3-collision/src/regionCollision.ts";
 import { ParticleLayer } from "./particleLayer.ts";
 import { NO_VARS, shownId, type GameVars } from "../../../rs3-formats/src/morph.ts";
-import type { LocChange, MovingLoc, ShownLocs } from "../locScene.ts";
+import type { LocChange, MovingLoc, PlacedSound, ShownLocs } from "../locScene.ts";
 import { createEnvUniforms, envState, type EnvUniforms, EnvChange, applyEnv, type EnvState } from "../lighting.ts";
 import { locHomes } from "../locHome.ts";
 import { PointLights, type PlacedLight } from "../pointLights.ts";
@@ -30,8 +30,8 @@ import { LightProbe, type ProbeLook } from "../lightProbe.ts";
 import { createSkyMaterial } from "../skyMaterial.ts";
 import { Arrival } from "./arrival.ts";
 import { keeping } from "./keeping.ts";
-import { Picker } from "./picker.ts";
-import { floorOnRay, tilesWithGround } from "./floorRay.ts";
+import { Picker, type PixelPick } from "./picker.ts";
+import { floorOnRay, tilesWithGround, trianglesByTile, type TriangleTiles } from "./floorRay.ts";
 import { Shadows } from "./shadows.ts";
 import { Skies } from "./sky.ts";
 import { locPickMaterials, mapWall } from "../locScene.ts";
@@ -44,7 +44,7 @@ import { cameraOver, pictureOfScene } from "./squarePicture.ts";
  * World axes: 1 unit = 1 tile, x = east, y = up, z = -north.
  */
 export type { ActorState } from "./actorLayer.ts";
-export interface Rs3WorldOptions { cacheBase: string; workerUrl: string | URL; radius?: number; maxVisualLevel?: number }
+export interface Rs3WorldOptions { cacheBase: string; workerUrl: string | URL; radius?: number; maxVisualLevel?: number; /** the most device pixels drawn per CSS pixel (default 1.5) */ maxPixelRatio?: number }
 
 /** Locs as drawn: `slot` is their number in picked pixels. */
 /** The tiles of a layer where items lie on something, and how high. Found once, since a layer is replaced and never changed. */
@@ -74,6 +74,8 @@ function groundOfFloors(floors: readonly (THREE.Mesh | null)[], bridges: Uint8Ar
 /** Whether a tile of a square has ground of its own to draw on a floor; always so on the lowest, below which there is nothing. */
 type HasGround = (x: number, y: number, plane: number) => boolean;
 interface Square { key: string; sx: number; sy: number; far: boolean; /** what it replaces, shown until this one is on the card */ before?: Square; locs: LocLayer; usable: LocLayer; group: THREE.Group; lights: PlacedLight[]; terrain: THREE.Mesh | null; upper: THREE.Mesh[]; heights: Float32Array | null; bridges: Uint8Array; /** the tiles with ground to draw, once somebody asked */ ground?: Uint8Array; /** the same for a tile of any floor */ hasGround: HasGround; stats?: SquareLoadStats; /** what its changing locs were last asked to show */ morphsAsked?: string }
+
+const NO_SOUNDS: readonly PlacedSound[] = [];
 
 /** What is under a screen pixel. Loc coordinates are world tiles. */
 /** How far down the side of a bridge goes at least, in tiles. Its stones can be placed beside the bridge, so they do not tell. */
@@ -135,12 +137,17 @@ export class Rs3ThreeWorldRenderer {
     root: this.root, camera: this.camera, materials: this.actorMaterials, poses: this.poses, groundHeight: (x, y, plane) => this.groundHeight(x, y, plane), bridgeAt: (x, y) => this.bridgeAt(Math.floor(x), Math.floor(y)),
     ask: (message) => { this.ready.then(() => this.post(message)); }, onError: (message) => this.onError(message),
   });
-  private slots = new Map<number, { sx: number; sy: number; table: Int32Array }>();
+  private slots = new Map<number, { sx: number; sy: number; table: Int32Array; sounds: readonly PlacedSound[] }>();
   private readonly picker = new Picker();
   private raycaster = new THREE.Raycaster();
   private cam: CameraState = { focusX: 3222, focusY: 3218, plane: 0, yaw: 0, pitch: 256, zoom: 18 };
   readonly radius: number;
   readonly maxVisualLevel: number;
+  readonly maxPixelRatio: number;
+  /** counts changes to what casts shadows far around: squares shown or dropped, locs changed */
+  private sceneVersion = 0;
+  /** counts changes of the camera, for whoever keeps what is under the mouse */
+  viewVersion = 0;
   readonly log: SquareLoadStats[] = [];
   /** bytes the worker has read of the cache, for telling someone who waits */
   fetched = 0;
@@ -205,6 +212,7 @@ export class Rs3ThreeWorldRenderer {
     sq.usable = this.layLocs(m.locs, m.sx, m.sy, sq.hasGround);
     for (const mesh of sq.usable.meshes) sq.group.add(mesh);
     sq.morphsAsked = undefined;
+    this.sceneVersion++;
     this.onLocsChanged(sq.sx, sq.sy);
     this.showMorphs(sq);
   }
@@ -212,10 +220,11 @@ export class Rs3ThreeWorldRenderer {
   private layLocs(locs: PlacedLocs, sx: number, sy: number, hasGround?: HasGround): LocLayer {
     let slot = 1;
     while (this.slots.has(slot) && slot < 255) slot++;
-    this.slots.set(slot, { sx, sy, table: locs.table });
+    this.slots.set(slot, { sx, sy, table: locs.table, sounds: locs.sounds ?? NO_SOUNDS });
     const meshes = locs.batches.map((b) => {
-      const { level } = b, floor = this.floors[level], mesh = packedMesh({ ...b, materials: locPickMaterials(b.materials, locs.table, locs.info, hasGround) }, floor.models[b.alpha]);
+      const { level } = b, floor = this.floors[level], materials = locPickMaterials(b.materials, locs.table, locs.info, hasGround), mesh = packedMesh({ ...b, materials }, floor.models[b.alpha]);
       mesh.userData.pickMaterial = createLocPickMaterial(this.materials, b.alpha, slot, floor.of);
+      if (!materials.some((id, i) => i & 1 && id > 0)) mesh.userData.picksNothing = true; // all of it is seen through by the picker (grass and the like)
       mesh.geometry.setAttribute("aHome", locHomes(b, locs.table, sx, sy).onUpload(release));
       if (b.alpha === AlphaClass.Blend) { mesh.renderOrder = 2; mesh.userData.order = new BlendOrder(mesh); }
       mesh.userData.level = level; mesh.userData.offMap = b.offMap;
@@ -257,6 +266,7 @@ export class Rs3ThreeWorldRenderer {
   constructor(opts: Rs3WorldOptions) {
     this.radius = opts.radius ?? 1;
     this.maxVisualLevel = opts.maxVisualLevel ?? 0;
+    this.maxPixelRatio = opts.maxPixelRatio ?? 1.5;
     this.scene.background = new THREE.Color(0x87a8c8);
     this.castShadow(this.actorMaterials.models, this.poses.variant);
     this.scene.add(this.root, this.particles.mesh);
@@ -317,6 +327,9 @@ export class Rs3ThreeWorldRenderer {
     (this.scene.background as THREE.Color | null)?.copy?.(bg);
     this.sky.select(this.envNow.skybox);
     this.selectReflection(this.envNow.reflection, this.envNow.reflectionStrength);
+    // nothing is drawn past where the fog hides all of it; the sky is drawn at the far plane whatever it is (skyMaterial.ts)
+    const { fogAmount, fogEnd } = this.envNow, wantFar = fogAmount >= 0.999 ? Math.max(64, Math.min(400, fogEnd + 16)) : 400;
+    if (Math.abs(this.camera.far - wantFar) > 2) { this.camera.far = wantFar; this.camera.updateProjectionMatrix(); }
   }
 
   private reflections = new Map<number, THREE.CompressedCubeTexture | null>();
@@ -346,7 +359,7 @@ export class Rs3ThreeWorldRenderer {
     const there = !!this.envNow && this.envNow.sunDir.y > 0.02 && this.envNow.shadowStrength > 0, { focusX, focusY, plane } = this.cam;
     this.env.uShadow.value.z = 0;
     if (!there) return;
-    this.shadows.draw(this.renderer, this.scene, this.root, this.camera, this.groundHeight(focusX, focusY, plane), this.envNow!.sunDir);
+    this.shadows.draw(this.renderer, this.scene, this.root, this.camera, this.groundHeight(focusX, focusY, plane), this.envNow!.sunDir, this.sceneVersion);
     this.env.uShadow.value.z = 1;
   }
 
@@ -402,7 +415,7 @@ export class Rs3ThreeWorldRenderer {
   private post(m: ToWorker) { this.worker.postMessage(m); }
 
   attach(canvas: HTMLCanvasElement) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     // three.js warns by the units of fragment shaders alone; the one picture that only vertex shaders read (poses.ts) is on top of those
     this.renderer.capabilities.maxTextures = this.renderer.getContext().getParameter(WebGL2RenderingContext.MAX_COMBINED_TEXTURE_IMAGE_UNITS);
@@ -424,7 +437,8 @@ export class Rs3ThreeWorldRenderer {
     ];
   }
   resize(width: number, height: number, pixelRatio: number) {
-    this.renderer.setPixelRatio(pixelRatio);
+    this.renderer.setPixelRatio(Math.min(pixelRatio, this.maxPixelRatio));
+    this.viewVersion++;
     this.renderer.setSize(width, height, false);
     this.output.resize(this.renderer.domElement.width, this.renderer.domElement.height);
     this.water.resize(this.renderer.domElement.width, this.renderer.domElement.height);
@@ -433,6 +447,8 @@ export class Rs3ThreeWorldRenderer {
   }
 
   setCamera(s: CameraState) {
+    const was = this.cam;
+    if (s.focusX !== was.focusX || s.focusY !== was.focusY || s.plane !== was.plane || s.yaw !== was.yaw || s.pitch !== was.pitch || s.zoom !== was.zoom || this.camera.fov !== FOV) this.viewVersion++;
     this.cam = s;
     this.setFov(FOV);
     const yaw = (s.yaw / 2048) * Math.PI * 2, pitch = (s.pitch / 2048) * Math.PI * 2, { behind, height } = cameraStand(s.pitch, s.zoom);
@@ -453,6 +469,7 @@ export class Rs3ThreeWorldRenderer {
     this.camera.position.set(from.x, from.height, -from.y);
     this.camera.lookAt(at.x, at.height, -at.y);
     this.camera.updateMatrixWorld();
+    this.viewVersion++;
     this.updateEnv(at.x, at.y);
     this.streamAround(at.x, at.y);
   }
@@ -519,6 +536,7 @@ export class Rs3ThreeWorldRenderer {
     this.dropLocs(sq.locs);
     this.dropLocs(sq.usable);
     if (this.squares.get(sq.key) === sq) { this.squares.delete(sq.key); this.probes.delete(sq.key); }
+    this.sceneVersion++;
     this.relight();
   }
 
@@ -534,6 +552,7 @@ export class Rs3ThreeWorldRenderer {
     this.pending.delete(key);
     const u0 = performance.now();
     const group = new THREE.Group();
+    group.userData.far = m.far;
     const ground = m.floors.map(({ level, terrain, water }) => {
       for (const { buffers, type } of water) {
         const mesh = this.water.add(buffers, type);
@@ -541,9 +560,10 @@ export class Rs3ThreeWorldRenderer {
         group.add(mesh);
       }
       if (!terrain.positions.length) return null;
-      const mesh = new THREE.Mesh(terrainGeometry(terrain), this.floors[level].terrain); // kept on the CPU: used for picking
+      const mesh = new THREE.Mesh(terrainGeometry(terrain), this.floors[level].terrain); // positions kept on the CPU: used for picking
       mesh.userData.pickMaterial = this.floors[level].terrainPick;
       mesh.userData.level = level;
+      mesh.userData.tiles = trianglesByTile(terrain.positions, terrain.indices) satisfies TriangleTiles; // for pickTile
       group.add(mesh);
       return mesh;
     });
@@ -560,7 +580,7 @@ export class Rs3ThreeWorldRenderer {
     };
     const sq: Square = { key, sx: m.sx, sy: m.sy, far: m.far, before: old, locs, usable, group, lights: m.lights, terrain, upper, heights: m.heights, bridges: m.bridges, hasGround, stats };
     this.squares.set(key, sq);
-    this.uploads.add(group, () => { if (old) this.removeSquare(old); sq.before = undefined; this.onLocsChanged(sq.sx, sq.sy); });
+    this.uploads.add(group, () => { if (old) this.removeSquare(old); sq.before = undefined; this.sceneVersion++; this.onLocsChanged(sq.sx, sq.sy); });
     this.relight();
     this.log.push(stats);
     p?.resolve(stats);
@@ -623,9 +643,8 @@ export class Rs3ThreeWorldRenderer {
   /** The tile to walk to under a screen point (CSS pixels relative to the canvas): of the ground, or of a floor made of locs, such as a bridge's deck. */
   pickTile(screenX: number, screenY: number): TileHit | null {
     this.aimRay(screenX, screenY);
-    const targets = [...this.squares.values()].flatMap((s) => [...(s.terrain ? [s.terrain] : []), ...s.upper]), { plane } = this.cam;
-    const hit = this.raycaster.intersectObjects(targets, false).find(({ point, object }) => !this.roofs.hides(point.x, -point.z, object.userData.level));
-    const { origin, direction } = this.raycaster.ray, ratio = devicePixelRatio, { width, height } = this.renderer.domElement;
+    const { plane } = this.cam, hit = this.groundOnRay(this.raycaster.ray, this.camera.far);
+    const { origin, direction } = this.raycaster.ray, { width, height, clientWidth } = this.renderer.domElement, ratio = clientWidth ? width / clientWidth : 1; // canvas pixels per CSS pixel, as the pixel ratio was capped
     /** the loc that is drawn there; asking the card takes a while, and it is seldom needed */
     let drawn: PickResult | undefined;
     const loc = () => { drawn ??= this.pickAt(Math.floor(screenX * ratio), Math.floor(screenY * ratio), width, height); return drawn?.kind === "loc" ? drawn : null; };
@@ -639,6 +658,44 @@ export class Rs3ThreeWorldRenderer {
     if (floor) return { ...floor, plane };
     return hit ? { x: Math.floor(hit.point.x), y: Math.floor(-hit.point.z), plane } : null;
   }
+
+  /**
+   * The nearest floor triangle a ray meets that no open roof hides, as three.js's raycaster would find it, but going
+   * along the ray tile by tile and trying only the triangles of each (trianglesByTile).
+   */
+  private groundOnRay(ray: THREE.Ray, reach: number): { point: THREE.Vector3; distance: number } | null {
+    const { origin: o, direction: d } = ray, fromX = o.x, fromY = -o.z, alongX = d.x, alongY = -d.z;
+    const stepX = Math.sign(alongX), stepY = Math.sign(alongY);
+    const edge = (at: number, start: number, step: number, along: number) => (step ? (at + (step > 0 ? 1 : 0) - start) / along : Infinity);
+    const a = this.pickA, b = this.pickB, c = this.pickC, point = this.pickPoint, best = new THREE.Vector3();
+    let x = Math.floor(fromX), y = Math.floor(fromY), enter = 0, sq: Square | undefined, sqX = NaN, sqY = NaN;
+    while (enter < reach) {
+      const nextX = edge(x, fromX, stepX, alongX), nextY = edge(y, fromY, stepY, alongY), leave = Math.min(nextX, nextY, reach);
+      if (x >> 6 !== sqX || y >> 6 !== sqY) { sqX = x >> 6; sqY = y >> 6; sq = this.squares.get(`${sqX},${sqY}`); }
+      let distance = Infinity;
+      if (sq) for (const mesh of sq.terrain ? [sq.terrain, ...sq.upper] : sq.upper) {
+        const tiles = mesh.userData.tiles as TriangleTiles | undefined, shape = mesh.geometry, level = mesh.userData.level as number;
+        if (!tiles || !shape.index) continue;
+        const positions = shape.attributes.position.array, indices = shape.index.array, tile = (x & 63) * 64 + (y & 63);
+        for (let k = tiles.start[tile]; k < tiles.start[tile + 1]; k++) {
+          const i = tiles.triangles[k];
+          a.fromArray(positions, indices[i] * 3); b.fromArray(positions, indices[i + 1] * 3); c.fromArray(positions, indices[i + 2] * 3);
+          if (!ray.intersectTriangle(a, b, c, true, point)) continue; // the terrain is drawn from the front only
+          const t = o.distanceTo(point);
+          if (t < distance && !this.roofs.hides(point.x, -point.z, level)) { distance = t; best.copy(point); }
+        }
+      }
+      if (distance < Infinity) return { point: best, distance };
+      if (leave === reach) return null;
+      if (nextX < nextY) x += stepX; else y += stepY;
+      enter = leave;
+    }
+    return null;
+  }
+  private readonly pickA = new THREE.Vector3();
+  private readonly pickB = new THREE.Vector3();
+  private readonly pickC = new THREE.Vector3();
+  private readonly pickPoint = new THREE.Vector3();
 
   /** 1 on a tile whose ground floor is a bridge's deck, which the map has one level higher. */
   private bridgeAt(x: number, y: number) { return this.squares.get(`${x >> 6},${y >> 6}`)?.bridges[(x & 63) * 64 + (y & 63)] ?? 0; }
@@ -669,10 +726,21 @@ export class Rs3ThreeWorldRenderer {
   /** What is drawn at pixel (x, y) of the canvas, which is `width` x `height` of them. */
   pickAt(x: number, y: number, width: number, height: number): PickResult {
     if (!this.renderer) return null;
-    const hit = this.aside((renderer) => this.picker.pick(renderer, this.scene, this.camera, x, y, width, height));
+    return this.locOfPick(this.aside((renderer) => this.picker.pick(renderer, this.scene, this.camera, x, y, width, height)));
+  }
+
+  /** As `pickAt` without waiting for the GPU to draw it; null at once while one is still on its way. */
+  pickAtAsync(x: number, y: number, width: number, height: number): Promise<PickResult> | null {
+    if (!this.renderer) return null;
+    // the slots as they are when the picture is drawn: a slot dropped and given to another square before the answer comes back must not be read
+    const slots = new Map(this.slots);
+    return this.aside((renderer) => this.picker.pickAsync(renderer, this.scene, this.camera, x, y, width, height))?.then((hit) => this.locOfPick(hit, slots)) ?? null;
+  }
+
+  private locOfPick(hit: PixelPick, slots: ReadonlyMap<number, { sx: number; sy: number; table: ArrayLike<number> }> = this.slots): PickResult {
     if (hit?.kind !== "loc") return hit;
-    const square = this.slots.get(hit.slot);
-    if (!square) return null;
+    const square = slots.get(hit.slot);
+    if (!square || hit.id <= 0 || (hit.id - 1) * 6 + 5 >= square.table.length) return null;
     const { sx, sy, table } = square, i = (hit.id - 1) * 6;
     return { kind: "loc", id: table[i], x: sx * 64 + table[i + 1], y: sy * 64 + table[i + 2], plane: table[i + 3], type: table[i + 4], rotation: table[i + 5] };
   }
@@ -712,6 +780,9 @@ export class Rs3ThreeWorldRenderer {
 
   /** Every loc of the loaded squares, changes included: six numbers each (LocSceneResult.table). A table is replaced, never changed. */
   placedLocs(): { sx: number; sy: number; table: Int32Array }[] { return [...this.slots.values()]; }
+
+  /** The locs of the loaded squares that make sounds, as the worker found them with their tables: a list for each table, replaced with it, never changed. */
+  placedSounds(): (readonly PlacedSound[])[] { return [...this.slots.values()].map(({ sounds }) => sounds); }
 
   /** Actors under a screen point (CSS pixels relative to the canvas), nearest first. */
   actorsAt(screenX: number, screenY: number): { key: string; distance: number }[] {
@@ -767,13 +838,37 @@ export class Rs3ThreeWorldRenderer {
       this.water.look(this.camera, new THREE.Vector3(this.cam.focusX, 0, -this.cam.focusY));
       this.water.throwLight(r, this.camera, dtMs);
       r.setClearColor(behind, 1); // the colour of the fog, where there is no sky
-      this.water.reflect(r, this.camera, (below) => { r.clear(); this.sky.draw(r, below); r.render(scene, below); });
+      this.water.reflect(r, this.camera, (below) => { r.clear(); this.sky.draw(r, below); this.renderReflected(below); });
       r.setRenderTarget(this.output.scene);
       r.clear();
       this.sky.draw(r, this.camera);
       this.renderWorld();
     });
     this.output.render(this.renderer, this.camera, this.envNow);
+  }
+
+  /**
+   * What water mirrors: the solid world near by, sky and actors; without shadows, what water throws, particles, ground
+   * clutter, far squares and what is blended.
+   */
+  private renderReflected(camera: THREE.Camera) {
+    const { env, particles: { mesh: particles } } = this, shadow = env.uShadow.value.z, thrown = env.uWaterLightPlace.value.w, particlesShown = particles.visible;
+    const hidden: { visible: boolean }[] = []; // objects and materials
+    for (const { group, far } of this.squares.values()) {
+      if (!group.visible) continue;
+      if (far) { hidden.push(group); continue; }
+      for (const o of group.children) if (o.visible && o.userData.offMap) hidden.push(o);
+    }
+    for (const { models } of [...this.floors, this.actorMaterials]) for (const m of [models[AlphaClass.Blend], models[AlphaClass.Refract]]) if (m.visible) hidden.push(m);
+    if (this.actorMaterials.depth.visible) hidden.push(this.actorMaterials.depth);
+    env.uShadow.value.z = env.uWaterLightPlace.value.w = 0;
+    particles.visible = false;
+    for (const o of hidden) o.visible = false;
+    try { this.renderer.render(this.scene, camera); } finally {
+      for (const o of hidden) o.visible = true;
+      particles.visible = particlesShown;
+      env.uShadow.value.z = shadow; env.uWaterLightPlace.value.w = thrown;
+    }
   }
 
   /** First everything solid, which water and glass show; then those and what is blended over it. */

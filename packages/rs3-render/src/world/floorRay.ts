@@ -47,3 +47,19 @@ export function tilesWithGround(positions: ArrayLike<number>, indices: ArrayLike
   }
   return ground;
 }
+
+/** The triangles of a square's floor by tile, as `tilesWithGround` finds their tile: those of tile `t` are `triangles[start[t]..start[t + 1]]`, each the place of its first index. */
+export interface TriangleTiles { start: Uint32Array; triangles: Uint32Array }
+export function trianglesByTile(positions: ArrayLike<number>, indices: ArrayLike<number>): TriangleTiles {
+  const count = indices.length / 3, tileOf = new Uint16Array(count), start = new Uint32Array(64 * 64 + 1);
+  for (let k = 0, i = 0; k < count; k++, i += 3) {
+    const middle = (axis: number) => Math.floor((positions[indices[i] * 3 + axis] + positions[indices[i + 1] * 3 + axis] + positions[indices[i + 2] * 3 + axis]) / 3 * (axis ? -1 : 1));
+    const tile = (middle(0) & 63) * 64 + (middle(2) & 63);
+    tileOf[k] = tile;
+    start[tile + 1]++;
+  }
+  for (let t = 0; t < 64 * 64; t++) start[t + 1] += start[t];
+  const triangles = new Uint32Array(count), next = start.slice(0, 64 * 64);
+  for (let k = 0; k < count; k++) triangles[next[tileOf[k]]++] = k * 3;
+  return { start, triangles };
+}

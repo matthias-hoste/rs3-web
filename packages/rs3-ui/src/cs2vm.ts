@@ -37,6 +37,11 @@ export interface Cs2Environment {
    * outputs through the vm's stack methods. Must throw for opcodes it does not know.
    */
   command(instr: Cs2Instruction, vm: Cs2Vm): void;
+  /**
+   * Whether a command may throw `DataNotLoaded`. When given and false, the command runs without the stacks being
+   * kept to put back, so it must never throw `DataNotLoaded`. Left out, every command can be put back.
+   */
+  mayWait?(instr: Cs2Instruction): boolean;
 }
 
 interface Frame { script: Cs2Script; ip: number; intLocals: number[]; stringLocals: string[]; longLocals: bigint[] }
@@ -117,16 +122,33 @@ export class Cs2Vm {
     else this.frame = caller;
   }
 
-  /** Put everything back as it was before the current instruction when its data is not loaded yet. */
-  private resumable<T>(act: () => T): T {
-    const stacks = [this.intStack, this.stringStack, this.longStack] as unknown[][];
-    const before = stacks.map((s) => s.slice());
-    try { return act(); }
+  /** The stacks as they were before the command that runs now, kept in the same arrays each time: put back when its data is not loaded yet. */
+  private readonly savedInt: number[] = [];
+  private readonly savedStr: string[] = [];
+  private readonly savedLong: bigint[] = [];
+
+  /** A command of the environment; everything is put back as it was before it when its data is not loaded yet. */
+  private command(instr: Cs2Instruction) {
+    const { env } = this;
+    if (env.mayWait && !env.mayWait(instr)) { env.command(instr, this); return; }
+    copyInts(this.savedInt, this.intStack); copyStrings(this.savedStr, this.stringStack);
+    if (this.longStack.length !== 0 || this.savedLong.length !== 0) copyLongs(this.savedLong, this.longStack);
+    try { env.command(instr, this); }
     catch (e) {
       if (e instanceof DataNotLoaded) {
         this.frame.ip--;
-        stacks.forEach((s, i) => s.splice(0, Infinity, ...before[i]));
+        copyInts(this.intStack, this.savedInt); copyStrings(this.stringStack, this.savedStr);
+        if (this.longStack.length !== 0 || this.savedLong.length !== 0) copyLongs(this.longStack, this.savedLong);
       }
+      throw e;
+    }
+  }
+
+  /** A script for `gosub_with_params`; loading it does not touch the stacks, so only the instruction is done again when it is not loaded yet. */
+  private loadScript(id: number): Cs2Script {
+    try { return this.env.loadScript(id); }
+    catch (e) {
+      if (e instanceof DataNotLoaded) this.frame.ip--;
       throw e;
     }
   }
@@ -191,7 +213,7 @@ export class Cs2Vm {
       }
       case "gosub_with_params": {
         if (this.frames.length >= this.limits.depth) throw new Cs2VmError(`gosub depth ${this.limits.depth} exceeded`);
-        const callee = this.resumable(() => this.env.loadScript((o as { value: number }).value));
+        const callee = this.loadScript((o as { value: number }).value);
         this.frames.push(f);
         this.frame = this.enter(callee);
         return;
@@ -208,9 +230,26 @@ export class Cs2Vm {
       case "tostring": { const radix = this.popInt(), v = this.popInt(); this.pushString(v.toString(radix >= 2 && radix <= 36 ? radix : 10)); return; }
       case "string_length": this.pushInt(this.popString().length); return;
       // everything else is a game/UI command
-      default: this.resumable(() => this.env.command(instr, this)); return;
+      default: this.command(instr); return;
     }
   }
+}
+
+// one copy for each kind of stack: a single generic one sees numbers, strings and bigints and V8 makes it slow for all three
+function copyInts(to: number[], from: readonly number[]) {
+  const n = from.length;
+  if (to.length !== n) to.length = n;
+  for (let i = 0; i < n; i++) to[i] = from[i];
+}
+function copyStrings(to: string[], from: readonly string[]) {
+  const n = from.length;
+  if (to.length !== n) to.length = n;
+  for (let i = 0; i < n; i++) to[i] = from[i];
+}
+function copyLongs(to: bigint[], from: readonly bigint[]) {
+  const n = from.length;
+  if (to.length !== n) to.length = n;
+  for (let i = 0; i < n; i++) to[i] = from[i];
 }
 
 function compare(name: string, a: number, b: number): boolean {

@@ -4,8 +4,9 @@ import { FullscreenPass, picture } from "./fullscreen.ts";
 import { MAX_GRADES, type EnvState } from "./lighting.ts";
 
 const LUMINANCE = /* glsl */ `float brightnessOf(vec3 c) { return max(dot(c, vec3(0.2125, 0.7154, 0.0721)), 1e-5); }`;
-/** How far apart the taps of each blur step are. */
-const BLUR_STEPS = [0, 1, 2, 2, 3];
+/** How far apart the taps of each blur step are, in pixels of the glow, which is a quarter as wide and high as the scene.
+ * Whole numbers, so that each tap at `step + 0.5` falls between four pixels and the linear filter averages them evenly. */
+const BLUR_STEPS = [0, 1, 2];
 const AVERAGE_SIZE = 64;
 
 /** A colour grading table that changes nothing; tables are 16 squares of 16x16 side by side: red right, green down, blue by square. */
@@ -103,7 +104,8 @@ export class PostProcess {
   }
 
   resize(width: number, height: number) {
-    for (const t of [this.scene, ...this.glow]) t.setSize(width, height);
+    this.scene.setSize(width, height);
+    for (const t of this.glow) t.setSize(Math.max(1, Math.ceil(width / 4)), Math.max(1, Math.ceil(height / 4)));
   }
 
   setTable(sprite: number, image: { width: number; height: number; rgba: Uint8ClampedArray } | null) {

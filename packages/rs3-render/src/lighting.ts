@@ -311,8 +311,10 @@ export const lightingGlsl = /* glsl */ `
   /** lamps and fires that reach a tile (east, north, floor in the map files) */
   vec3 lampLight(Surface s, vec3 diffuse, vec3 toEye, vec3 worldPos, ivec3 tile) {
     vec3 sum = vec3(0.0);
+    uvec4 ids = lightsAt(tile);
     for (int k = 0; k < LIGHTS_PER_TILE; k++) {
-      PointLight l = pointLightAt(tile, k);
+      if (ids[k] == NO_LIGHT) break;
+      PointLight l = pointLight(ids[k]);
       if (l.radius == 0.0) break;
       vec3 d = l.position - worldPos;
       float far = dot(d, d) / (l.radius * l.radius);

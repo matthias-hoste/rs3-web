@@ -9,6 +9,25 @@ import { createWaterMaterial, waterGeometry, type WaterScene } from "./waterMate
 
 /** Pixels of the mirrored picture, which is half as wide and high as the screen: the waves bend it by up to 32 of the screen (waterMaterial.ts). */
 const MOST_BENT = 17;
+/** Tiles to a side of the parts of a water mesh that `look` sees or not as one. */
+const CELL = 8;
+/** The mirrored picture is taken again at most this often while the camera moves (the waves hide it), and this often while it stands still: for what walks. */
+const REFLECT_MOVING_MS = 32, REFLECT_STILL_MS = 250;
+
+/** Part of a water mesh: what it takes up, and the first corner of each of its triangles (x, y, z). */
+interface WaterCell { box: THREE.Box3; corners: Float32Array }
+/** The cells of a water mesh, found once. */
+function cellsOf(places: ArrayLike<number>): WaterCell[] {
+  const found = new Map<number, { box: THREE.Box3; corners: number[] }>(), v = new THREE.Vector3();
+  for (let i = 0; i < places.length; i += 9) {
+    const key = Math.floor(places[i] / CELL) * 65536 + Math.floor(-places[i + 2] / CELL);
+    let cell = found.get(key);
+    if (!cell) found.set(key, (cell = { box: new THREE.Box3(), corners: [] }));
+    for (let k = i; k < i + 9; k += 3) cell.box.expandByPoint(v.set(places[k], places[k + 1], places[k + 2]));
+    cell.corners.push(places[i], places[i + 1], places[i + 2]);
+  }
+  return [...found.values()].map(({ box, corners }) => ({ box, corners: Float32Array.from(corners) }));
+}
 
 /**
  * All water on the screen (docs/formats/terrain.md §5.1): it is drawn over a picture of everything solid, which it bends
@@ -18,13 +37,15 @@ export class WaterView {
   readonly scene: WaterScene = {
     uBed: { value: null }, uBedAmbient: { value: null }, uBedDepth: { value: null }, uUnproject: { value: new THREE.Matrix4() }, uMirror: { value: null }, uFlat: { value: 0 },
   };
-  private meshes = new Map<THREE.Mesh, Sight>();
+  private meshes = new Map<THREE.Mesh, { sight: Sight; cells: WaterCell[] }>();
   private materials = new Map<string, THREE.ShaderMaterial>();
   private throwing = new Map<string, THREE.ShaderMaterial>();
   readonly light: WaterLight;
   private inSight: { height: number; seen: THREE.Box2 } | undefined;
-  private readonly mirror = worldPicture(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+  private readonly mirror = worldPicture(1, 1, { type: THREE.HalfFloatType });
   private readonly below = new THREE.PerspectiveCamera();
+  /** what the mirrored picture was last taken from; `at` 0: to be taken again */
+  private lastReflect = { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), projection: new THREE.Matrix4(), height: 0, seen: new THREE.Box2(), at: 0, width: 0, heightPx: 0 };
   private readonly shared: GpuMaterials;
   private readonly env: EnvUniforms;
 
@@ -49,41 +70,43 @@ export class WaterView {
     mesh.renderOrder = 1;
     mesh.onBeforeRender = (renderer) => sight.begin(renderer.getContext() as WebGL2RenderingContext);
     mesh.onAfterRender = () => sight.end();
-    this.meshes.set(mesh, sight);
+    this.meshes.set(mesh, { sight, cells: cellsOf(water.positions) });
     this.light.add(mesh, type.light, this.material(type, true));
     mesh.geometry.addEventListener("dispose", () => { this.meshes.delete(mesh); this.light.remove(mesh); sight.dispose(); });
     return mesh;
   }
 
-  resize(width: number, height: number) { this.mirror.setSize(Math.ceil(width / 2), Math.ceil(height / 2)); }
+  resize(width: number, height: number) { this.mirror.setSize(Math.ceil(width / 2), Math.ceil(height / 2)); this.lastReflect.at = 0; }
 
   set visible(shown: boolean) { for (const material of this.materials.values()) material.visible = shown; }
 
   /** Looks for the water in view: the height of what is nearest to `focus`, which the client mirrors and lets throw light, and the part of the screen (-1 to 1) that has any. */
   look(camera: THREE.Camera, focus: THREE.Vector3) {
     const toScreen = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), m = toScreen.elements, frustum = new THREE.Frustum().setFromProjectionMatrix(toScreen);
-    const seen = new THREE.Box2(), triangle = new THREE.Box2(), screen = new THREE.Box2(new THREE.Vector2(-1, -1), new THREE.Vector2(1, 1)), at = new THREE.Vector2();
+    const seen = new THREE.Box2(), part = new THREE.Box2(), screen = new THREE.Box2(new THREE.Vector2(-1, -1), new THREE.Vector2(1, 1)), at = new THREE.Vector2();
     let height = 0, nearest = Infinity;
-    for (const [mesh, sight] of this.meshes) {
+    for (const [mesh, { sight, cells }] of this.meshes) {
       if (!mesh.visible || !mesh.parent?.visible || !frustum.intersectsObject(mesh)) { sight.hidden = false; continue; }
       sight.look();
       if (sight.hidden) continue;
-      const places = mesh.geometry.getAttribute("position").array, up = mesh.matrixWorld.elements[13];
-      for (let i = 0; i < places.length; i += 9) {
-        triangle.makeEmpty();
+      const up = mesh.matrixWorld.elements[13];
+      for (const { box, corners } of cells) {
+        part.makeEmpty();
         let before = 0;
-        for (let k = i; k < i + 9; k += 3) {
-          const x = places[k], y = places[k + 1] + up, z = places[k + 2], w = m[3] * x + m[7] * y + m[11] * z + m[15];
+        for (let k = 0; k < 8; k++) {
+          const x = k & 1 ? box.max.x : box.min.x, y = (k & 2 ? box.max.y : box.min.y) + up, z = k & 4 ? box.max.z : box.min.z, w = m[3] * x + m[7] * y + m[11] * z + m[15];
           if (w <= 0) continue;
           before++;
-          triangle.expandByPoint(at.set(m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13]).divideScalar(w));
+          part.expandByPoint(at.set(m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13]).divideScalar(w));
         }
         if (!before) continue;
-        if (before < 3) triangle.copy(screen); // it goes on behind the camera
-        if (!triangle.intersectsBox(screen)) continue;
-        seen.union(triangle);
-        const d = (places[i] - focus.x) ** 2 + (places[i + 2] - focus.z) ** 2;
-        if (d < nearest) { nearest = d; height = places[i + 1] + up; }
+        if (before < 8) part.copy(screen); // it goes on behind the camera
+        if (!part.intersectsBox(screen)) continue;
+        seen.union(part);
+        for (let i = 0; i < corners.length; i += 3) {
+          const d = (corners[i] - focus.x) ** 2 + (corners[i + 2] - focus.z) ** 2;
+          if (d < nearest) { nearest = d; height = corners[i + 1] + up; }
+        }
       }
     }
     this.inSight = nearest < Infinity ? { height, seen: seen.intersect(screen) } : undefined;
@@ -93,11 +116,17 @@ export class WaterView {
 
   /**
    * Takes the mirrored picture of the world around the water that `look` found, as the client does for one height at a
-   * time: only the part of it that is needed. `draw` clears and draws sky and scene.
+   * time: only the part of it that is needed. `draw` clears and draws sky and scene. The picture from before is kept
+   * for a while: while the camera stands still, and every other frame or so while it moves.
    */
   reflect(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, draw: (camera: THREE.Camera) => void) {
     if (!this.inSight) return;
-    const { height, seen } = this.inSight;
+    const { height, seen } = this.inSight, last = this.lastReflect, now = performance.now();
+    const still = last.at !== 0 && last.width === this.mirror.width && last.heightPx === this.mirror.height && last.pos.distanceToSquared(camera.position) < 1e-4
+      && Math.abs(last.quat.dot(camera.quaternion)) > 0.999999 && Math.abs(height - last.height) < 0.01 && last.projection.equals(camera.projectionMatrix) && last.seen.equals(seen);
+    if (now - last.at < (still ? REFLECT_STILL_MS : REFLECT_MOVING_MS)) return;
+    last.pos.copy(camera.position); last.quat.copy(camera.quaternion); last.projection.copy(camera.projectionMatrix); last.seen.copy(seen);
+    last.height = height; last.at = now; last.width = this.mirror.width; last.heightPx = this.mirror.height;
     const { below } = this, flipped = (v: THREE.Vector3) => v.set(v.x, -v.y, v.z), axis = (i: number) => new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, i);
     // the camera upside down under the surface; turned left to right so that faces keep their front
     const x = flipped(axis(0)).negate(), y = flipped(axis(1)), z = flipped(axis(2)), p = flipped(axis(3));

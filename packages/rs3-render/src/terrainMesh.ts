@@ -75,12 +75,13 @@ function invertShape(shape: number): number {
  * shaded the same on both sides of the border.
  */
 export interface NextHeights { east?: SquareHeights; north?: SquareHeights }
-export function buildTerrain(tiles: NxtTiles, defs: FloorDefs, level: number, squareX: number, squareZ: number, visual?: Uint8Array[], next: NextHeights = {}): TerrainBuffers {
-  if (!visual) return buildTerrainLevel(tiles, defs, level, squareX, squareZ, () => true, next);
+export function buildTerrain(tiles: NxtTiles, defs: FloorDefs, level: number, squareX: number, squareZ: number, visual?: Uint8Array[], next: NextHeights = {}, /** computeHeights(tiles), when it is known already */ heights?: SquareHeights): TerrainBuffers {
+  const H = heights ?? computeHeights(tiles);
+  if (!visual) return buildTerrainLevel(tiles, defs, level, squareX, squareZ, () => true, next, H);
   const parts: TerrainBuffers[] = [];
   for (let tl = level; tl < 4; tl++) {
     if (!tiles.levels[tl]) continue;
-    parts.push(buildTerrainLevel(tiles, defs, tl, squareX, squareZ, (x, z) => visual[tl][gridIndex(x, z)] === level, next));
+    parts.push(buildTerrainLevel(tiles, defs, tl, squareX, squareZ, (x, z) => visual[tl][gridIndex(x, z)] === level, next, H));
   }
   return mergeTerrain(parts);
 }
@@ -107,14 +108,13 @@ export function mergeTerrain(parts: TerrainBuffers[]): TerrainBuffers {
   };
 }
 
-function buildTerrainLevel(tiles: NxtTiles, defs: FloorDefs, level: number, squareX: number, squareZ: number, include: (x: number, z: number) => boolean, next: NextHeights): TerrainBuffers {
+function buildTerrainLevel(tiles: NxtTiles, defs: FloorDefs, level: number, squareX: number, squareZ: number, include: (x: number, z: number) => boolean, next: NextHeights, H: SquareHeights): TerrainBuffers {
   const notes: string[] = [];
   const n = G * G;
   const lv = tiles.levels[level];
   if (!lv) throw new Error(`level ${level} missing`);
 
-  // §2.2 cumulative heights (shared with object placement)
-  const H = computeHeights(tiles);
+  // §2.2 cumulative heights (shared with object placement): H
   const y = new Float64Array(n), bedDrop = new Float64Array(n);
   for (let i = 0; i < n; i++) {
     const w = H.water[level][i];

@@ -58,14 +58,19 @@ export class PointLights {
   dispose() { this.lights.dispose(); this.tiles.dispose(); }
 }
 
-/** `PointLight` and `pointLightAt(tile, k)`, the tile as east, north and floor in the map files; stop at the first one with radius 0. */
+/**
+ * `PointLight`, `lightsAt(tile)` (the numbers of those of a tile, as east, north and floor in the map files; NO_LIGHT after the last)
+ * and `pointLight(number)`; `pointLightAt(tile, k)` is both. Stop at the first one with radius 0.
+ */
 export const pointLightGlsl = /* glsl */ `
   uniform highp sampler2D uLights;
   uniform highp usampler2DArray uLightTiles;
   const int LIGHTS_PER_TILE = ${PER_TILE};
   struct PointLight { vec3 position; float radius; vec3 colour; float falloff, wrap; };
-  PointLight pointLightAt(ivec3 tile, int k) {
-    uint i = texelFetch(uLightTiles, ivec3(tile.xy & ${TILES - 1}, tile.z), 0)[k];
+  const uint NO_LIGHT = ${NO_LIGHT}u;
+  uvec4 lightsAt(ivec3 tile) { return texelFetch(uLightTiles, ivec3(tile.xy & ${TILES - 1}, tile.z), 0); }
+  PointLight pointLight(uint i) {
     vec4 a = texelFetch(uLights, ivec2(0, int(i)), 0), b = texelFetch(uLights, ivec2(1, int(i)), 0), c = texelFetch(uLights, ivec2(2, int(i)), 0);
     return PointLight(a.xyz, a.w, b.rgb * b.a, c.x, c.y);
-  }`;
+  }
+  PointLight pointLightAt(ivec3 tile, int k) { return pointLight(lightsAt(tile)[k]); }`;
