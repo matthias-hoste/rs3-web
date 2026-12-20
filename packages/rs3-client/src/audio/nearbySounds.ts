@@ -1,7 +1,8 @@
 import { Index } from "../../../rs3-formats/src/archive.ts";
 import type { CacheClient } from "../../../rs3-formats/src/client.ts";
 import { decodeLocType, type LocType } from "../../../rs3-formats/src/locType.ts";
-import { locSounds, type SoundCue } from "../../../rs3-formats/src/sound.ts";
+import { locSounds, type LocSounds, type SoundCue } from "../../../rs3-formats/src/sound.ts";
+import type { PlacedSound } from "../../../rs3-render/src/locScene.ts";
 import type { Rs3ThreeWorldRenderer } from "../../../rs3-render/src/world/Rs3ThreeWorldRenderer.ts";
 import { CYCLE_SECONDS, ENDLESS, type Effects, type Playing } from "./effects.ts";
 import { loudness, type Listener, type Place } from "./place.ts";
@@ -22,6 +23,8 @@ export class NearbySounds {
   private readonly types = new Map<number, Promise<LocType | undefined>>();
   private emitters = new Map<string, Emitter>();
   private tables: Int32Array[] = [];
+  /** what `placedSounds` gave last */
+  private lists: (readonly PlacedSound[])[] = [];
 
   constructor(world: Rs3ThreeWorldRenderer, cache: CacheClient, effects: Effects) {
     this.world = world;
@@ -30,13 +33,25 @@ export class NearbySounds {
   }
 
   update(listener: Listener) {
+    if (this.world.placedSounds) { // the world worker found them already
+      const lists = this.world.placedSounds();
+      if (lists.length !== this.lists.length || lists.some((list, i) => list !== this.lists[i])) {
+        this.lists = lists;
+        const found = new Map<string, Emitter>();
+        for (const list of lists) for (const { id, x, y, plane, middle, sounds } of list) this.add(found, `${id},${x},${y},${plane}`, { ...middle, plane }, sounds);
+        this.replace(found);
+      }
+    } else this.look();
+    const now = performance.now() / 1000;
+    for (const emitter of this.emitters.values()) this.sound(emitter, listener, now);
+  }
+
+  private look() {
     const placed = this.world.placedLocs();
     if (placed.length !== this.tables.length || placed.some(({ table }, i) => table !== this.tables[i])) {
       const tables = this.tables = placed.map(({ table }) => table);
       this.find(placed).then((found) => { if (this.tables === tables) this.replace(found); });
     }
-    const now = performance.now() / 1000;
-    for (const emitter of this.emitters.values()) this.sound(emitter, listener, now);
   }
 
   private sound(emitter: Emitter, listener: Listener, now: number) {
@@ -69,16 +84,19 @@ export class NearbySounds {
         const type = await this.type(id), sounds = type && locSounds(type);
         if (!sounds) continue;
         const turned = rotation % 2 === 1, { width = 1, length = 1 } = type;
-        const x = sx * 64 + localX, y = sy * 64 + localY, key = `${id},${x},${y},${plane}`;
-        const point = { x: x + (turned ? length : width) / 2, y: y + (turned ? width : length) / 2, plane }, { endless, random, fullRange } = sounds;
-        if (endless) found.set(key, { place: { point, range: endless.range, fullRange }, cue: endless, dueAt: 0 });
-        if (random) {
-          const pause = { min: random.minDelay, max: random.maxDelay };
-          found.set(`${key},random`, { place: { point, range: random.range, fullRange }, cue: random, pause, dueAt: performance.now() / 1000 + pickBetween(pause.min, pause.max) * CYCLE_SECONDS });
-        }
+        const x = sx * 64 + localX, y = sy * 64 + localY;
+        this.add(found, `${id},${x},${y},${plane}`, { x: x + (turned ? length : width) / 2, y: y + (turned ? width : length) / 2, plane }, sounds);
       }
     }
     return found;
+  }
+
+  private add(found: Map<string, Emitter>, key: string, point: Place["point"], { endless, random, fullRange }: LocSounds) {
+    if (endless) found.set(key, { place: { point, range: endless.range, fullRange }, cue: endless, dueAt: 0 });
+    if (random) {
+      const pause = { min: random.minDelay, max: random.maxDelay };
+      found.set(`${key},random`, { place: { point, range: random.range, fullRange }, cue: random, pause, dueAt: performance.now() / 1000 + pickBetween(pause.min, pause.max) * CYCLE_SECONDS });
+    }
   }
 
   private type(id: number) {

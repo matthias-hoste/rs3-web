@@ -31,7 +31,7 @@ const DRAGGED = [3467, 4105];
 const NO_GROUP = 0xffff;
 const VARIABLES = new Set<ServerPacket["type"]>(["varps", "long_varps", "varbits", "varcs", "varc_longs", "items", "stats"]);
 /** Scripts and packets are handled for so long at a time; then the page gets a turn. */
-const SLICE_MS = 12;
+const SLICE_MS = 6;
 /** Cycles between telling the server which client variables to keep. */
 const KEEP_EVERY = 25;
 

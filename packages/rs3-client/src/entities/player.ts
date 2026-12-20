@@ -33,6 +33,8 @@ export class Player extends Being {
   private told: LookPacket | null = null;
   private look: PlayerLook = defaultLook();
   private bas = -1;
+  /** the model key of `look`, made again only when the look changes */
+  private usual: { of: PlayerLook; key: string } | null = null;
 
   constructor(index: number, x: number, y: number, plane: number, tickMs: number, configs: Configs, modelInfo: Player["modelInfo"]) {
     super({ npc: false, index }, x, y, plane, tickMs, configs);
@@ -47,7 +49,8 @@ export class Player extends Being {
   protected refresh() {
     const look = this.told && lookFrom(this.told, this.configs.items);
     if (look) { this.look = look; this.told = null; }
-    const usual = `player:${JSON.stringify(this.look)}`, action = this.animator.playing;
+    if (this.usual?.of !== this.look) this.usual = { of: this.look, key: `player:${JSON.stringify(this.look)}` };
+    const usual = this.usual.key, action = this.animator.playing;
     // some animations put something else in the hands, such as a pickaxe
     const held = action && (action.mainHand !== undefined || action.offHand !== undefined);
     this.model = held ? `player:${JSON.stringify(this.holding(action.mainHand, action.offHand))}` : usual;

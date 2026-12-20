@@ -5,7 +5,7 @@ import type { EnvUniforms } from "./lighting.ts";
 import type { ThrownLight } from "./mapWater.ts";
 
 /** Texels of the map each way, and bits of light that are thrown onto it. */
-const TEXELS = 1024;
+const TEXELS = 512;
 /** Where the map is taken from, in tiles: so far over the water and so far before the eye. */
 const OVER = 10000 / TILE_UNITS, BEFORE_EYE = 7500 / TILE_UNITS;
 /** Water so much higher or lower than where the bed begins is not on the map. */
@@ -38,8 +38,9 @@ function onOneMap(a: Pool, b: Pool) {
 /**
  * The light that moving water throws on what is under and over it (docs/formats/terrain.md §5.2): a map of it from
  * above, which lighting.ts `waterLight` reads. Every pixel of the water seen from there adds its bit of light where
- * the waves bend it to. The client does so with 4096 pixels each way on a map of 2048; here both are 1024, and
- * a bit covers the four texels around it. Beside the client's way with the same waves the mean is 1% less, and the
+ * the waves bend it to. The client does so with 4096 pixels each way on a map of 2048; here both are 512, and
+ * a bit covers the four texels around it. As there is one pixel of water to a texel at any size, each texel gets as much
+ * light on average. With both 1024, beside the client's way with the same waves the mean was 1% less, and the
  * correlation 0.95 [MEASURED at Lumbridge's bridge].
  */
 export class WaterLight {

@@ -8,7 +8,7 @@ import type { MaterialUpdate } from "../materialRegistry.ts";
 import type { Batch, PackedBatch } from "../modelBatch.ts";
 import type { ActorModelData } from "../actorModel.ts";
 import type { BakedAnim } from "../animBake.ts";
-import type { LocChange, LocInfo, MovingLoc, ShownLocs } from "../locScene.ts";
+import type { LocChange, LocInfo, MovingLoc, PlacedSound, ShownLocs } from "../locScene.ts";
 import type { Morph } from "../../../rs3-formats/src/morph.ts";
 import type { RegionCollision } from "../../../rs3-collision/src/regionCollision.ts";
 
@@ -19,7 +19,7 @@ export interface WorldMapIcon { x: number; y: number; element: number }
 export interface WorldMapPlaces { icons: WorldMapIcon[]; walls: Int32Array; marks: Int32Array }
 export type EntityInfo = LocInfo;
 /** Locs to draw: `table` has [id, x, y, level, type, rotation] for each pick id in the batches, counted from 1. */
-export interface PlacedLocs { batches: PackedBatch[]; /** what is not in the batches because it is animated */ moving: MovingLoc[]; table: Int32Array; /** the level each of the table is seen on */ levels: Uint8Array; info: Record<number, EntityInfo> }
+export interface PlacedLocs { batches: PackedBatch[]; /** what is not in the batches because it is animated */ moving: MovingLoc[]; table: Int32Array; /** the level each of the table is seen on */ levels: Uint8Array; info: Record<number, EntityInfo>; /** the locs of the table that make sounds */ sounds?: PlacedSound[] }
 
 export interface Floor { level: number; terrain: BoundTerrain; /** its types name material slots, not materials */ water: { buffers: WaterBuffers; type: WaterType }[] }
 

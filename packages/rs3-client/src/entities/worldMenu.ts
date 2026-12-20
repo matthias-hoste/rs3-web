@@ -1,4 +1,4 @@
-import type { Rs3ThreeWorldRenderer } from "../../../rs3-render/src/world/Rs3ThreeWorldRenderer.ts";
+import type { PickResult, Rs3ThreeWorldRenderer } from "../../../rs3-render/src/world/Rs3ThreeWorldRenderer.ts";
 import { MenuKind, type MenuEntry } from "../../../rs3-ui/src/hud/minimenu.ts";
 import type { Aim } from "../../../rs3-ui/src/hud/pointer.ts";
 import { shownId, type GameVars } from "../../../rs3-formats/src/morph.ts";
@@ -48,6 +48,23 @@ export class WorldMenu {
 
   /** Everything at a point, nearest first. `first` goes above "Walk here" and `low` below it. */
   at(x: number, y: number, aim: Aim | null): Entries {
+    return this.entriesAt(x, y, aim, this.world.pickAt(...this.pixelOf(x, y)));
+  }
+
+  /** As `at`, without waiting for the graphics card; null when it is still busy with the one before. */
+  async atAsync(x: number, y: number, aim: Aim | null): Promise<Entries | null> {
+    if (!this.world.pickAtAsync) return this.at(x, y, aim);
+    const asked = this.world.pickAtAsync(...this.pixelOf(x, y));
+    if (!asked) return null;
+    const pick = await asked;
+    return this.entriesAt(x, y, aim, pick);
+  }
+
+  private pixelOf(x: number, y: number): [number, number, number, number] {
+    return [Math.floor(x * devicePixelRatio), Math.floor(y * devicePixelRatio), Math.floor(innerWidth * devicePixelRatio), Math.floor(innerHeight * devicePixelRatio)];
+  }
+
+  private entriesAt(x: number, y: number, aim: Aim | null, pick: PickResult): Entries {
     const first: MenuEntry[] = [], low: MenuEntry[] = [], { me } = this.entities, mine = me?.combatLevel ?? 0;
     const add = (entries: Entries) => { first.push(...entries.first); low.push(...entries.low); };
     const piles = new Set<string>(), locs = new Map<string, Entries>(), addLoc = (loc: PickedLoc) => { locs.set(`${loc.x},${loc.y},${loc.plane},${loc.type}`, this.locEntries(loc, aim)); };
@@ -71,7 +88,6 @@ export class WorldMenu {
       }
       else { const loc = this.entities.movingLocs.get(key); if (loc) addLoc(loc); }
     }
-    const pick = this.world.pickAt(Math.floor(x * devicePixelRatio), Math.floor(y * devicePixelRatio), Math.floor(innerWidth * devicePixelRatio), Math.floor(innerHeight * devicePixelRatio));
     if (pick?.kind === "loc") addLoc(pick);
     for (const entries of locs.values()) add(entries);
     return { first, low };

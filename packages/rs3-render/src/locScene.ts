@@ -12,6 +12,7 @@ import type { Material } from "../../rs3-formats/src/material.ts";
 import { groundHeight, gridIndex, type SquareHeights } from "./heights.ts";
 import { AlphaClass, BatchBuilder, type ModelMesh, type PackedBatch } from "./modelBatch.ts";
 import type { FloorDefs } from "./squareData.ts";
+import { locSounds, type LocSounds } from "../../rs3-formats/src/sound.ts";
 
 /**
  * Locs of one map square -> placed, merged model batches. Spec: docs/formats/locs.md (§ refs below)
@@ -112,6 +113,17 @@ export interface LocSceneResult {
   levels: Uint8Array;
   /** names and menu options of the (morph-resolved) locs placed */
   info: Record<number, LocInfo>;
+  /** the sounds of the locs placed */
+  sounds?: PlacedSound[];
+}
+
+/** A loc that makes sounds, in tiles of the world: where it stands, and its middle, where they come from. Of its own config, not the one it shows. */
+export interface PlacedSound { id: number; x: number; y: number; plane: number; middle: { x: number; y: number }; sounds: LocSounds }
+
+/** The locs of a map square as its file has them, without any changes. */
+export async function squarePlacements(client: CacheClient, sx: number, sy: number): Promise<Placement[]> {
+  const file = await client.file(Index.MapSquares, mapSquareGroup(sx, sy), MapSquareFile.Locations);
+  return file ? decodeLocations(file) : [];
 }
 
 /**
@@ -123,11 +135,12 @@ export type LocKind = "fixed" | "usable";
 /** Runtime changes to a square's locs (e.g. opened doors, ADR-0005), in order: placements removed and added, local tiles. */
 export type LocChange = ({ op: "del"; /** only this loc; without it every loc of the type there */ id?: number } & Pick<Placement, "x" | "z" | "plane" | "type">) | ({ op: "add" } & Placement);
 
-/** The locs of a square with all that `buildSquareLocs` needs once their materials have places; those smaller than `leastSize` (tiles) are left out. */
-export async function collectSquareLocs(client: CacheClient, locs: LocDefs, sx: number, sy: number, visual: Uint8Array[], maxVisual: number, kind: LocKind, changes: LocChange[] = [], leastSize = 0, shown: ShownLocs = {}) {
-  const group = mapSquareGroup(sx, sy);
-  const file = await client.file(Index.MapSquares, group, MapSquareFile.Locations);
-  let all = file ? decodeLocations(file) : [];
+/**
+ * The locs of a square with all that `buildSquareLocs` needs once their materials have places; those smaller than `leastSize` (tiles) are left out.
+ * `placed`: those of its file (squarePlacements), when they were read already; they are not changed.
+ */
+export async function collectSquareLocs(client: CacheClient, locs: LocDefs, sx: number, sy: number, visual: Uint8Array[], maxVisual: number, kind: LocKind, changes: LocChange[] = [], leastSize = 0, shown: ShownLocs = {}, placed?: readonly Placement[]) {
+  let all = placed ? placed.slice() : await squarePlacements(client, sx, sy);
   for (const c of kind === "usable" ? changes : []) {
     if (c.op === "del") all = all.filter((p) => !((c.id ?? p.id) === p.id && p.x === c.x && p.z === c.z && p.plane === c.plane && p.type === c.type));
     else all.push({ id: c.id, x: c.x, z: c.z, plane: c.plane, type: c.type, rotation: c.rotation });
@@ -175,7 +188,23 @@ export async function collectSquareLocs(client: CacheClient, locs: LocDefs, sx: 
     const c = cfgs.get(p.id), scale = Math.max(...(c?.scale ?? []).map((s) => s ?? 128), 128) / 128;
     return c && subPlacements(p.type).some((sub) => modelsFor(c, sub.modelType).some((id) => sizeOf(models.get(id)) * scale >= leastSize));
   });
-  return { placements, cfgs, models, info, visual: placements.map((p) => visualOf.get(p) ?? 0) };
+  return { placements, cfgs, models, info, visual: placements.map((p) => visualOf.get(p) ?? 0), sounds: await soundsOf(locs, placements, sx, sy) };
+}
+
+/** The locs that make sounds, by their own config (the client asks the one placed, not the one it shows). */
+async function soundsOf(locs: LocDefs, placements: Placement[], sx: number, sy: number): Promise<PlacedSound[]> {
+  const byId = new Map(await Promise.all([...new Set(placements.map((p) => p.id))].map(async (id) => {
+    const type = await locs.raw(id);
+    return [id, type && { sounds: locSounds(type), width: type.width ?? 1, length: type.length ?? 1 }] as const;
+  })));
+  const out: PlacedSound[] = [];
+  for (const { id, x: localX, z: localY, plane, rotation } of placements) {
+    const of = byId.get(id);
+    if (!of?.sounds) continue;
+    const turned = rotation % 2 === 1, x = sx * 64 + localX, y = sy * 64 + localY;
+    out.push({ id, x, y, plane, middle: { x: x + (turned ? of.length : of.width) / 2, y: y + (turned ? of.width : of.length) / 2 }, sounds: of.sounds });
+  }
+  return out;
 }
 
 /** Morphing locs count too: the shape they change into may have options. */
@@ -262,14 +291,29 @@ const BY_ALPHA_MODE = [AlphaClass.Opaque, AlphaClass.Cutout, AlphaClass.Blend];
  */
 export function bakeColours(colors: Uint8Array, hsl: ArrayLike<number> | null | undefined, cfg: Recolours, mat: Material | null | undefined) {
   const ambient = cfg.lightAmbient ?? 0;
-  if (hsl) for (let i = 0; i < hsl.length; i++) {
-    const v = cfg.recolor?.find(([from]) => from === hsl[i])?.[1] ?? hsl[i];
-    colors.set(packedHslToRgb(scaleLightness(v, ambient)), i * 4);
+  if (hsl) {
+    const recolor = cfg.recolor, byFrom = recolor && recolor.length > 2 ? firstOf(recolor) : undefined;
+    for (let i = 0; i < hsl.length; i++) {
+      const v = (byFrom ? byFrom.get(hsl[i]) : recolor?.find(([from]) => from === hsl[i])?.[1]) ?? hsl[i];
+      colors.set(packedHslToRgb(scaleLightness(v, ambient)), i * 4);
+    }
   }
   if (mat) {
     const { fraction, brightness } = greyPull(mat), grey = 2 * (64 + ambient);
     for (let i = 0; i < colors.length; i++) if (i % 4 !== 3) colors[i] = Math.min(255, (colors[i] + (grey - colors[i]) * fraction) * (1 + brightness));
   }
+}
+
+/** What each colour becomes, the first that names it winning, as `find` does; found once for each list of recolours. */
+const recolorMaps = new WeakMap<object, Map<number, number>>();
+function firstOf(recolor: NonNullable<Recolours["recolor"]>): Map<number, number> {
+  let map = recolorMaps.get(recolor);
+  if (!map) {
+    map = new Map();
+    for (const [from, to] of recolor) if (!map.has(from)) map.set(from, to);
+    recolorMaps.set(recolor, map);
+  }
+  return map;
 }
 
 /** Mesh with the colours the client draws it with, shared by locs and actors. */
@@ -311,7 +355,8 @@ export type ShownLocs = Record<number, number>;
 
 async function morphInfo(locs: LocDefs, morph: Morph, shown = shownId(morph, NO_VARS)): Promise<LocMorphInfo> {
   const infos: LocMorphInfo["infos"] = {};
-  for (const id of new Set([...morph.ids, morph.otherwise])) { const type = id < 0 ? undefined : await locs.raw(id); if (type) infos[id] = locMenuInfo(type); }
+  const ids = [...new Set([...morph.ids, morph.otherwise])], types = await Promise.all(ids.map((id) => (id < 0 ? undefined : locs.raw(id))));
+  ids.forEach((id, i) => { const type = types[i]; if (type) infos[id] = locMenuInfo(type); });
   return { ...morph, shown, infos };
 }
 
@@ -442,5 +487,5 @@ export function buildSquareLocs(c: Awaited<ReturnType<typeof collectSquareLocs>>
     }
   }
   const batches: PackedBatch[] = [...builders.flatMap((b, level) => b.build(level)), ...offMap.flatMap((b, level) => b.build(level).map((batch) => ({ ...batch, offMap: true })))];
-  return { batches, moving, placements: c.placements.length, drawn, meshes, notes, table, levels: Uint8Array.from(c.visual), info: c.info };
+  return { batches, moving, placements: c.placements.length, drawn, meshes, notes, table, levels: Uint8Array.from(c.visual), info: c.info, sounds: c.sounds };
 }

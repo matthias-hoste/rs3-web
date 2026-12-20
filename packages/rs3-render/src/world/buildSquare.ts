@@ -3,7 +3,7 @@ import { decodeMapEnvironment, type MapEnvironment } from "../../../rs3-formats/
 import { TileFlag } from "../../../rs3-formats/src/tiles.ts";
 import { TILE_UNITS } from "../../../rs3-formats/src/units.ts";
 import { computeHeights, gridIndex, groundHeight, type SquareHeights } from "../heights.ts";
-import { buildSquareLocs, collectSquareLocs, locMaterials } from "../locScene.ts";
+import { buildSquareLocs, collectSquareLocs, locMaterials, squarePlacements } from "../locScene.ts";
 import { decodeMapLights, type MapLight } from "../mapLights.ts";
 import { decodeWaterPatches } from "../mapWater.ts";
 import { NO_MATERIAL } from "../materialRegistry.ts";
@@ -36,7 +36,7 @@ export async function buildUsable(source: Source, { sx, sy, level, far, changes,
   if (!tiles) return [{ type: "noSquare", sx, sy }, []];
   const usable = await collectSquareLocs(client, source.locs, sx, sy, computeVisualLevels(tiles), level, "usable", changes, far ? FAR_LEAST_SIZE : 0, shown);
   const materials = await registry.ensure(`${sx},${sy}`, locMaterials(usable)); // no await after this: see buildSquare
-  const locs = buildSquareLocs(usable, defs, computeHeights(tiles), sx, sy, slotOf);
+  const locs = buildSquareLocs(usable, defs, computeHeights(tiles), sx, sy, slotOf); // with the sounds of its locs
   return [{ type: "usable", sx, sy, locs, revision, materials }, [...locs.batches.flatMap(batchTransferables), locs.table.buffer as ArrayBuffer, ...materialTransferables(materials)]];
 }
 
@@ -59,10 +59,11 @@ export async function buildSquare(source: Source, { sx, sy, level, far, changes,
   const lightFile = await fileOf(MapSquareFile.PointLights), patchFile = await fileOf(MapSquareFile.WaterPatches), patches = patchFile?.length ? decodeWaterPatches(patchFile) : [];
   // the ground of each level on its own, so that the page can hide the upper ones under a roof
   const grounds = Array.from({ length: level + 1 }, (_, level) => ({
-    level, ground: buildTerrain(tiles, defs, level, sx, sy, visual, next), water: buildWater(tiles, defs, level, sx, sy, visual, patches),
+    level, ground: buildTerrain(tiles, defs, level, sx, sy, visual, next, heights), water: buildWater(tiles, defs, level, sx, sy, visual, patches, heights),
   })).filter((g) => g.level === 0 || g.ground.positions.length || g.water.length);
   done();
-  const collected = await Promise.all((["fixed", "usable"] as const).map((kind) => collectSquareLocs(client, source.locs, sx, sy, visual, level, kind, changes, far ? FAR_LEAST_SIZE : 0, shown)));
+  const placed = await squarePlacements(client, sx, sy); // read once for both kinds
+  const collected = await Promise.all((["fixed", "usable"] as const).map((kind) => collectSquareLocs(client, source.locs, sx, sy, visual, level, kind, changes, far ? FAR_LEAST_SIZE : 0, shown, placed)));
   done();
   const wanted = [
     ...grounds.flatMap(({ ground, water }) => [...ground.materials, ...water.flatMap(({ type }) => { const { waves, foam } = waterType(type); return [...waves, foam]; })]),
@@ -78,7 +79,7 @@ export async function buildSquare(source: Source, { sx, sy, level, far, changes,
   }));
   done();
   const built = collected.map((locs) => buildSquareLocs(locs, defs, heights, sx, sy, slotOf));
-  const [locs, usable] = built.map(({ batches, moving, table, levels, info }) => ({ batches, moving, table, levels, info }));
+  const [locs, usable] = built.map(({ batches, moving, table, levels, info, sounds }) => ({ batches, moving, table, levels, info, sounds }));
   source.locs.forgetModels();
   client.forget(Index.MapSquares, group);
   done();

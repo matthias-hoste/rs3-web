@@ -67,8 +67,8 @@ export function flowAt(over: WaterPatch[], x: number, z: number) {
 }
 
 /** The water shown on visual level `level` (as buildTerrain), apart by type and place. */
-export function buildWater(tiles: NxtTiles, defs: FloorDefs, level: number, squareX: number, squareZ: number, visual: Uint8Array[], patches: WaterPatch[]): WaterBuffers[] {
-  const H = computeHeights(tiles), corners = new Map<number, { over: WaterPatch[]; flow: number[]; stray: number[] }>();
+export function buildWater(tiles: NxtTiles, defs: FloorDefs, level: number, squareX: number, squareZ: number, visual: Uint8Array[], patches: WaterPatch[], /** computeHeights(tiles), when it is known already */ heights?: SquareHeights): WaterBuffers[] {
+  const H = heights ?? computeHeights(tiles), corners = new Map<number, { over: WaterPatch[]; flow: number[]; stray: number[] }>();
   const cornerAt = (x: number, z: number) => {
     const key = x * 65 + z, known = corners.get(key);
     if (known) return known;
