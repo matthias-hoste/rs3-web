@@ -26,7 +26,7 @@ The engine has all they need, as far as known. Best first on top.
 
 | Quest | Config | Stages | Start | Size | What there is to do besides talk | Claimed by, date, port |
 |---|---|---|---|---|---|---|
-| Witch's Potion (miniquest) | 178 | 1 to 3 | 2968,3206 Rimmington | S | Four ingredients, one from a rat; the cauldron changes at 2 | |
+| Witch's Potion (miniquest) | 178 | 1 to 3 | 2968,3206 Rimmington | S | Four ingredients, one from a rat; the cauldron changes at 2 | MatthewEpling, 2026-12-21, 8678 |
 | Gunnar's Ground | 341 | 5 to 100 | 3099,3422 Barbarian Village | M | Nearly all talk; the NPCs and the village's sign change with varbits of their own; Jeffery (637) and one of the Gudruns (2866) to put down; needs Crafting 5 | |
 | Imp Catcher | 72 | 1 to 2 | 3109,3148 floor 1 of the Wizards' Tower | M | Four imps in four places, one task each, in any order: nothing between begun and done, so the beads need variables of their own; a race around an altar | |
 | Druidic Ritual | 111 | 2 to 8 | 2924,3484 Taverley | M | Three ingredients by odd ways: a spring in a cave, a walking plant (15107 to 15111, to put down), a fish | |
